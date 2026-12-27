@@ -24,4 +24,6 @@ struct ServiceNames {
     static var DEVICE_SESSION: String { "\(HOST_URL)\(DEVICE_SLUG)/session" }
     static var NETWORK_KEYS: String { "\(HOST_URL)/network/keys" }
     static var USER_SESSION: String { "\(HOST_URL)\(USER_SLUG)/session" }
+    /// The API base (`/api` or `/api/payless`) that the device enrolment paths are appended to.
+    static var API_BASE: String { HOST_URL }
 }

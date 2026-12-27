@@ -15,7 +15,6 @@ public class PartnerLibrary {
     private var hostName = EnvManager.hostName
     private var deviceBindingEnabled = EnvManager.deviceBindingEnabled
     var preloadedWebVC: WebViewController?
-    var onMPINSetupSuccess: (() -> Void)?
     
     private weak var parentNavigationController: UINavigationController?
     
@@ -24,7 +23,7 @@ public class PartnerLibrary {
     }
     private var deeplinkScreenMap: [String: String] = [:]
     
-    init(hostName: String, deviceBindingEnabled: Bool, whitelistedUrls: Array<String>, navigationBarDisabled: Bool
+    init(hostName: String, deviceBindingEnabled: Bool, whitelistedUrls: Array<String>, navigationBarDisabled: Bool, requestSigningEnabled: Bool = false
          // , deeplinkScreenMap:[String: String]
     ) {
         self.hostName = hostName
@@ -34,12 +33,61 @@ public class PartnerLibrary {
         EnvManager.deviceBindingEnabled = deviceBindingEnabled
         EnvManager.whitelistedUrls = whitelistedUrls
         EnvManager.navigationBarDisabled = navigationBarDisabled
+        EnvManager.requestSigningEnabled = requestSigningEnabled
+        // Must run before the WebView is created: the WebView registers the signer
+        // channel only when signing is on.
+        DeviceSigning.shared.configure(enabled: requestSigningEnabled, hostName: hostName)
+        PartnerLibrary.removeStoredMPIN()
         //
         Task {
             await preloadWebView()
         }
     }
     public func getDeeplinkScreenMap() -> [String: String]{ return deeplinkScreenMap}
+
+    // MARK: - Device binding and request signing
+
+    /// Enrols this device if needed and returns its device key id, or `nil` if the
+    /// device cannot enrol (request signing is off, App Attest is not available, the
+    /// network failed, or the server refused). Call it before asking your server for a
+    /// login token and send the value to your server; carry on either way.
+    ///
+    /// It makes network calls only until the device is enrolled; after that it answers
+    /// from the phone.
+    ///
+    /// - Parameter module: the module you will pass to `open`. It decides whether the
+    ///   enrolment calls go to `/api` or `/api/payless`.
+    public func prepareDevice(module: String? = nil) async -> String? {
+        if DeviceSigning.shared.isEnabled, let module = module {
+            EnvManager.apiPath = Self.resolveApiPath(for: module)
+        }
+        return await DeviceSigning.shared.prepareDevice(
+            appId: { AppIdentity.appId() },
+            sdkVersion: PackageInfo.version
+        ) { path, body in
+            guard let url = URL(string: ServiceNames.API_BASE + path) else { throw URLError(.badURL) }
+            return try await NetworkManager.shared.makeRequest(url: url, method: "POST", jsonPayload: body)
+        }
+    }
+
+    /// The enrolled device key id, without any network call, or `nil` if there is none.
+    public func deviceKeyId() -> String? {
+        DeviceSigning.shared.deviceKeyId()
+    }
+
+    /// Why the last `prepareDevice` returned `nil`, for your logs: one of the server's
+    /// `ATTEST_*` codes or a `DEVICE_*` code from the phone. `nil` if it has not failed.
+    public func deviceEnrolmentError() -> String? {
+        DeviceSigning.shared.deviceEnrolmentError()
+    }
+
+    /// Earlier versions kept a 4-digit MPIN, its age and its lock-out time in
+    /// UserDefaults. The SDK no longer has an MPIN; this deletes what was stored.
+    static func removeStoredMPIN() {
+        for key in ["MPIN", "MPIN_TIME", "MPIN_DISABLED_TIME"] {
+            SharedPreferenceManager.shared.removeValue(forKey: key)
+        }
+    }
     
     private func preloadWebView() async {
         // Create a WebViewController with a dummy preload URL or any required initial state.
@@ -266,56 +314,76 @@ public class PartnerLibrary {
         return false
     }
     
-    func bindDevice(on viewController: UIViewController, bank: String, partner: String, completion: @escaping () -> Void) {
+    /// Decides whether the bank journey may open.
+    ///
+    /// Where device binding applies, the customer must pass the phone's own check
+    /// (Face ID, Touch ID or the phone passcode). The SDK holds no PIN of its own.
+    func bindDevice(on viewController: UIViewController, bank: String, partner: String, completion: @escaping (DeviceBindingOutcome) -> Void) {
         Task {
             do {
                 let toBindDevice = try await self.checkDeviceBinding(bank: bank)
                 if (toBindDevice) {
-                    let isMPINSet = !(SharedPreferenceManager.shared.getValue(forKey: "MPIN") ?? "").isEmpty
-                    if (isMPINSet) {
-                        self.presentMPINSetup(on: viewController, partner: partner, completion: completion)
+                    let isBound = !(SharedPreferenceManager.shared.getValue(forKey: "device_binding_id") ?? "").isEmpty
+                    if (isBound) {
+                        completion(await DeviceOwnerGate.unlock(partner: partner))
                     } else {
-                        self.presentDeviceBinding(on: viewController, bank: bank, partner: partner, completion: completion)
+                        await MainActor.run {
+                            self.presentDeviceBinding(on: viewController, bank: bank, partner: partner, completion: completion)
+                        }
                     }
                 } else {
                     let parameters = await ["device_uuid": UIDevice.current.identifierForVendor?.uuidString, "manufacturer": "Apple", "model": UIDevice.modelName, "os": "iOS", "os_version": UIDevice.current.systemVersion, "app_version": PackageInfo.version] as [String : Any]
                     debugPrint(parameters)
                     let response = try await NetworkManager.shared.makeRequest(url: URL(string: ServiceNames.DEVICE_SESSION.dynamicParams(with: ["partner": partner]))!, method: "POST", jsonPayload: parameters)
                     debugPrint("Bind Device to Session response: \(response)")
-                    if response["code"] as? String == "DEVICE_BINDED_SESSION_FAILURE" {
-                        completion()
-                    } else {
-                        completion()
-                    }
+                    completion(.proceed)
                 }
             } catch {
                 debugPrint(error)
-                completion()
+                completion(.proceed)
             }
         }
     }
-    
-    private func presentMPINSetup(on viewController: UIViewController, partner: String, completion: @escaping () -> Void) {
-        let rootView = AnyView(MPINSetupViewWrapper(isMPINSet: true, partner: partner, onSuccess: {
-            completion()
-        }, onReset: {
-            self.bindDevice(on: viewController, bank: partner, partner: partner, completion: completion)
-        }))
-        let hostingController = UIHostingController(rootView: rootView)
-        hostingController.modalPresentationStyle = .fullScreen
-        viewController.present(hostingController, animated: true)
+
+    /// Posts the device details for this session. Returns false when the call fails or
+    /// the server refuses the device.
+    static func openDeviceSession(partner: String) async -> Bool {
+        let parameters = await ["device_uuid": UIDevice.current.identifierForVendor?.uuidString, "manufacturer": "Apple", "model": UIDevice.modelName, "os": "iOS", "os_version": UIDevice.current.systemVersion, "app_version": PackageInfo.version] as [String : Any]
+        guard let url = URL(string: ServiceNames.DEVICE_SESSION.dynamicParams(with: ["partner": partner])),
+              let response = try? await NetworkManager.shared.makeRequest(url: url, method: "POST", jsonPayload: parameters) else {
+            return false
+        }
+        return response["code"] as? String != "DEVICE_BINDED_SESSION_FAILURE"
     }
-    
-    private func presentDeviceBinding(on viewController: UIViewController, bank: String, partner: String, completion: @escaping () -> Void) {
+
+    private func presentDeviceBinding(on viewController: UIViewController, bank: String, partner: String, completion: @escaping (DeviceBindingOutcome) -> Void) {
+        weak var presented: UIViewController?
+        var finished = false
+        // Runs once: closes the binding screens, then reports the outcome.
+        let finish: (DeviceBindingOutcome) -> Void = { outcome in
+            DispatchQueue.main.async {
+                guard !finished else { return }
+                finished = true
+                if let presented = presented, presented.presentingViewController != nil {
+                    presented.dismiss(animated: true) { completion(outcome) }
+                } else {
+                    completion(outcome)
+                }
+            }
+        }
         let viewModel = DeviceBindingViewModel(bank: bank, partner: partner, onSuccess: {
-            completion()
-        }, onReset: {
-            self.bindDevice(on: viewController, bank: bank, partner: partner, completion: completion)
+            finish(.proceed)
+        }, onCancel: {
+            finish(.denied(status: DeviceOwnerGate.statusBindingCancelled))
         })
         let rootView = AnyView(DeviceBindingWaitingView(viewModel: viewModel))
         let hostingController = UIHostingController(rootView: rootView)
         hostingController.modalPresentationStyle = .fullScreen
-        viewController.present(hostingController, animated: true)
+        presented = hostingController
+        // The loader may already be on screen; present over whatever is on top.
+        var presenter = viewController
+        while let top = presenter.presentedViewController { presenter = top }
+        presenter.present(hostingController, animated: true)
     }
 }
 
@@ -330,25 +398,27 @@ class ViewTransitionCoordinator {
     }
     
     func startProcess(module: String, completion: @escaping (WebViewCallback) -> Void) {
-        //        DispatchQueue.main.async {
-        //            self.presentLoaderView()
-        //        }
-        
         presentLoaderView()
-        
-        Task { MainActor.self
-            await bindDevice(module: module)
-            
+
+        Task { @MainActor in
+            // The bank journey opens only after the device check has been passed
+            // (where device binding applies).
+            let outcome = await self.bindDevice(module: module)
+
             self.dismissLoaderView()
-            
-            self.openLibrary(module: module) { callback in
-                //                self.dismissLoaderView()
-                completion(callback)
+
+            switch outcome {
+            case .proceed:
+                self.openLibrary(module: module) { callback in
+                    completion(callback)
+                }
+            case .denied(let status):
+                completion(.redirect(status: status))
             }
         }
-        
+
     }
-    
+
     private func presentLoaderView() {
         loaderViewController = LoaderViewController()
         loaderViewController?.modalPresentationStyle = .overFullScreen
@@ -363,7 +433,7 @@ class ViewTransitionCoordinator {
         }
     }
     
-    private func bindDevice(module: String) async {
+    private func bindDevice(module: String) async -> DeviceBindingOutcome {
         var partner = ""
         var bank = ""
         if module.contains("banking") {
@@ -375,11 +445,14 @@ class ViewTransitionCoordinator {
                 }
             }
         }
-        library.bindDevice(on: viewController, bank: bank, partner: partner) {
-            debugPrint("bind device complete")
+        return await withCheckedContinuation { continuation in
+            library.bindDevice(on: viewController, bank: bank, partner: partner) { outcome in
+                debugPrint("bind device complete")
+                continuation.resume(returning: outcome)
+            }
         }
     }
-    
+
     private func openLibrary(module: String, completion: @escaping (WebViewCallback) -> Void) {
         DispatchQueue.main.async {
             let webVC: WebViewController

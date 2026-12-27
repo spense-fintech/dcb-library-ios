@@ -16,6 +16,10 @@ class SharedPreferenceManager {
         defaults.set(value, forKey: key)
     }
 
+    func removeValue(forKey key: String) {
+        defaults.removeObject(forKey: key)
+    }
+
     func getValue(forKey key: String) -> String? {
         return defaults.string(forKey: key)
     }

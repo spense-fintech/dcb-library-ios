@@ -40,13 +40,13 @@ struct WaitingView: View {
                     Image(systemName: "arrow.backward")
                         .padding(.top, 16)
                         .padding(.leading, 12).onTapGesture {
-                            self.presentationMode.wrappedValue.dismiss()
+                            self.viewModel.onCancel()
                         }
                     Text("Let's secure your app")
                         .font(.system(size: 20, weight: .semibold))
                         .padding(.top, 28)
                         .padding(.leading, 16)
-                    Text("You will setup an MPIN for this application. On click of continue, ensure the below mentioned points")
+                    Text("You will confirm with Face ID, Touch ID or your phone passcode. On click of continue, ensure the below mentioned points")
                         .font(.system(size: 12))
                         .padding(.top, 1)
                         .padding(.leading, 16)
