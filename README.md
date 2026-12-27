@@ -133,10 +133,14 @@ try await library.open(on: viewController, token: token, module: module, callbac
   | `DEVICE_ENROL_FAILED` | The enrolment call failed |
   | `DEVICE_KEY_ID_MISMATCH` | Our server answered for a different key |
 
-- `deviceEnrolmentMessage()` returns text you can show the customer when the server
+- `deviceEnrolmentMessage()` returns the text the library shows the customer when the server
   refused the phone or the app for good (`ATTEST_INTEGRITY_FAILED`,
-  `ATTEST_KEY_NOT_HARDWARE`, `ATTEST_APP_NOT_REGISTERED`), or `nil`. The library does
-  not show it or stop the journey by itself.
+  `ATTEST_KEY_NOT_HARDWARE`, `ATTEST_APP_NOT_REGISTERED`), or `nil`.
+- **After such a refusal `open` does not open the journey.** The library shows the
+  customer that text on its own screen and your callback receives
+  `.redirect(status:)` with the `ATTEST_*` code. Every other enrolment failure stays
+  soft: the journey opens unsigned. This applies only with `requestSigningEnabled: true`
+  and only after a `prepareDevice` call in the same app run.
 
 ### What we need from you
 

@@ -108,6 +108,28 @@ final class DeviceSigningTests: XCTestCase {
         XCTAssertFalse(signed.isSigned)
     }
 
+    func testOnlyFinalEnrolmentRefusalsBlock() async {
+        func refusal(enabled: Bool = true, answer: [String: Any]?) async -> String? {
+            let signing = DeviceSigning(service: FakeAppAttestService(), store: InMemoryDeviceKeyStore(), clock: FixedClock(now: 1))
+            signing.configure(enabled: enabled, hostName: "https://bank.example")
+            var server = FakeEnrolmentServer()
+            if let answer = answer { server.enrolAnswers = [answer] }
+            _ = await signing.prepareDevice(appId: { "a" }, sdkVersion: "1", transport: server.transport)
+            return signing.enrolmentRefusal()?.code
+        }
+        var code = await refusal(answer: ["code": "ATTEST_INTEGRITY_FAILED"])
+        XCTAssertEqual(code, "ATTEST_INTEGRITY_FAILED")
+        code = await refusal(answer: ["code": "ATTEST_KEY_NOT_HARDWARE"])
+        XCTAssertEqual(code, "ATTEST_KEY_NOT_HARDWARE")
+        // A reason that can pass later, a successful enrolment and signing off: no block.
+        code = await refusal(answer: ["message": "server error"])
+        XCTAssertNil(code)
+        code = await refusal(answer: nil)
+        XCTAssertNil(code)
+        code = await refusal(enabled: false, answer: ["code": "ATTEST_INTEGRITY_FAILED"])
+        XCTAssertNil(code)
+    }
+
     func testNonHttpsHostNeverSigns() async {
         let signing = DeviceSigning(service: FakeAppAttestService(), store: InMemoryDeviceKeyStore(), clock: FixedClock(now: 1))
         signing.configure(enabled: true, hostName: "http://bank.example")

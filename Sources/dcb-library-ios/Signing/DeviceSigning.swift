@@ -70,6 +70,15 @@ final class DeviceSigning {
     /// Why the last `prepareDevice` returned nil, for the partner's logs.
     func deviceEnrolmentError() -> String? { locked { lastError } }
 
+    /// Set when the last enrolment was refused for good: the journey must not open,
+    /// and `message` is what the customer is told. nil in every other case,
+    /// including when signing is off.
+    func enrolmentRefusal() -> (code: String, message: String)? {
+        guard let code = locked({ enabled && record == nil ? lastError : nil }),
+              let message = DeviceEnrolment.customerMessage(for: code) else { return nil }
+        return (code, message)
+    }
+
     /// Enrols if needed and returns the `key_id`, or nil if the device cannot enrol.
     /// Concurrent callers share one enrolment run.
     func prepareDevice(appId: @escaping () -> String, sdkVersion: String, transport: @escaping DeviceEnrolment.Transport) async -> String? {

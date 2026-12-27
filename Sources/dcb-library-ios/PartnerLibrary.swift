@@ -81,10 +81,11 @@ public class PartnerLibrary {
         DeviceSigning.shared.deviceEnrolmentError()
     }
 
-    /// Text you can show the customer when the last `prepareDevice` was refused for a
-    /// reason they cannot retry past (the phone or the app did not pass the security
-    /// check). `nil` when it has not failed, or failed for a passing reason such as
-    /// the network.
+    /// The text the library shows the customer when the last `prepareDevice` was
+    /// refused for a reason they cannot retry past (the phone or the app did not pass
+    /// the security check). After such a refusal `open` shows this text and does not
+    /// open the journey. `nil` when it has not failed, or failed for a passing reason
+    /// such as the network.
     public func deviceEnrolmentMessage() -> String? {
         DeviceSigning.shared.deviceEnrolmentError().flatMap(DeviceEnrolment.customerMessage(for:))
     }
@@ -396,6 +397,13 @@ public class PartnerLibrary {
         }
     }
 
+    /// Tells the customer that this phone or app was refused, then reports it.
+    func presentEnrolmentRefusal(on viewController: UIViewController, code: String, message: String, completion: @escaping (DeviceBindingOutcome) -> Void) {
+        presentBindingScreen(on: viewController, completion: completion) { finish in
+            AnyView(DeviceRefusedView(message: message, onClose: { finish(.denied(status: code)) }))
+        }
+    }
+
     /// Presents a full-screen binding screen. `finish` runs once: it closes the
     /// screen, then reports the outcome.
     private func presentBindingScreen(on viewController: UIViewController, completion: @escaping (DeviceBindingOutcome) -> Void, content: (@escaping (DeviceBindingOutcome) -> Void) -> AnyView) {
@@ -433,6 +441,14 @@ class ViewTransitionCoordinator {
     }
     
     func startProcess(module: String, completion: @escaping (WebViewCallback) -> Void) {
+        // The server refused to enrol this phone or app for good: say so and stop.
+        if let refusal = DeviceSigning.shared.enrolmentRefusal() {
+            library.presentEnrolmentRefusal(on: viewController, code: refusal.code, message: refusal.message) { outcome in
+                if case .denied(let status) = outcome { completion(.redirect(status: status)) }
+            }
+            return
+        }
+
         presentLoaderView()
 
         Task { @MainActor in
