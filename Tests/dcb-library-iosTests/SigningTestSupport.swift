@@ -8,6 +8,9 @@ final class FakeAppAttestService: AppAttestService {
     var isSupported = true
     var generateKeyError: AppAttestFailure?
     var attestError: AppAttestFailure?
+    /// When set, only this many `attestKey` calls fail with `attestError`.
+    var attestErrorCount: Int?
+    private(set) var attestCalls = [String]()
     var assertionError: AppAttestFailure?
     /// When set, replaces what `attestKey` returns.
     var attestationOverride: Data?
@@ -27,7 +30,8 @@ final class FakeAppAttestService: AppAttestService {
     }
 
     func attestKey(_ appAttestKeyId: String, clientDataHash: Data) async throws -> Data {
-        if let error = attestError { throw error }
+        attestCalls.append(appAttestKeyId)
+        if let error = attestError, attestErrorCount.map({ attestCalls.count <= $0 }) ?? true { throw error }
         guard let key = keys[appAttestKeyId] else { throw AppAttestFailure.invalidKey }
         attestClientDataHashes.append(clientDataHash)
         return attestationOverride ?? TestAttestation.object(publicKey: key.publicKey)

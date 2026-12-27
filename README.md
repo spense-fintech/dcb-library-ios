@@ -128,10 +128,15 @@ try await library.open(on: viewController, token: token, module: module, callbac
   | `DEVICE_APP_ATTEST_UNSUPPORTED` | App Attest is not available: simulator, iOS below 14, or the capability is missing |
   | `DEVICE_CHALLENGE_UNAVAILABLE` | Our server did not return a challenge |
   | `DEVICE_KEY_GENERATION_FAILED` | The phone could not create the key |
-  | `DEVICE_ATTEST_SERVICE_UNAVAILABLE` | Apple's attestation service could not be reached; try again later |
+  | `DEVICE_ATTEST_SERVICE_UNAVAILABLE` | Apple's attestation service could not be reached. The library tries three times over a few seconds, then gives up until the next `prepareDevice` |
   | `DEVICE_ATTESTATION_FAILED` | Apple did not attest the key |
   | `DEVICE_ENROL_FAILED` | The enrolment call failed |
   | `DEVICE_KEY_ID_MISMATCH` | Our server answered for a different key |
+
+- `deviceEnrolmentMessage()` returns text you can show the customer when the server
+  refused the phone or the app for good (`ATTEST_INTEGRITY_FAILED`,
+  `ATTEST_KEY_NOT_HARDWARE`, `ATTEST_APP_NOT_REGISTERED`), or `nil`. The library does
+  not show it or stop the journey by itself.
 
 ### What we need from you
 
@@ -159,8 +164,10 @@ phone. From this version the library has **no MPIN**:
 - An MPIN stored by an earlier version is deleted the first time this version starts.
   Customers are asked for Face ID, Touch ID or their passcode instead; there is nothing
   for them to migrate.
-- The journey opens only after the check is passed. Otherwise your callback receives
-  `.redirect(status:)` with one of:
+- The journey opens only after the check is passed. If the check is refused, the library
+  shows the customer why (for example "Set a passcode on this phone in Settings, then
+  try again.") with a button to try again. Only when the customer gives up does your
+  callback receive `.redirect(status:)` with one of:
 
   | Status | Meaning |
   |--------|---------|

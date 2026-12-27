@@ -12,11 +12,16 @@ import SwiftUI
 struct DeviceOwnerCheckView: View {
     var partner: String
     var onSuccess: () -> Void
-    var onCancel: () -> Void
+    /// Called with the reason of the last refused attempt, or nil if there was none.
+    var onCancel: (_ lastStatus: String?) -> Void
+    /// Set when the check was already refused before this screen opened: the screen
+    /// then starts with that reason on show and waits for the customer.
+    var initialStatus: String? = nil
 
     @State private var isWorking = false
     @State private var hasStarted = false
     @State private var message: String? = nil
+    @State private var lastStatus: String? = nil
 
     var body: some View {
         VStack(alignment: .leading) {
@@ -46,7 +51,7 @@ struct DeviceOwnerCheckView: View {
             .disabled(isWorking)
             .padding(.top, 24)
 
-            Button(action: onCancel) {
+            Button(action: { onCancel(lastStatus) }) {
                 Text("Cancel").font(.footnote)
                     .foregroundColor(Color(hex: 0x037EAB))
                     .frame(maxWidth: .infinity)
@@ -62,7 +67,12 @@ struct DeviceOwnerCheckView: View {
         .onAppear {
             if !hasStarted {
                 hasStarted = true
-                runCheck()
+                if let status = initialStatus {
+                    lastStatus = status
+                    message = DeviceOwnerCheckView.text(for: status)
+                } else {
+                    runCheck()
+                }
             }
         }
     }
@@ -79,6 +89,7 @@ struct DeviceOwnerCheckView: View {
                 case .proceed:
                     onSuccess()
                 case .denied(let status):
+                    lastStatus = status
                     message = DeviceOwnerCheckView.text(for: status)
                 }
             }

@@ -45,7 +45,50 @@ final class DeviceEnrolmentTests: XCTestCase {
 
     private func enrolment(_ service: FakeAppAttestService, _ server: FakeEnrolmentServer) -> DeviceEnrolment {
         DeviceEnrolment(service: service, transport: server.transport, origin: "https://bank.example",
-                        appId: "TEAM123456.com.example.app", sdkVersion: "9.9.9")
+                        appId: "TEAM123456.com.example.app", sdkVersion: "9.9.9",
+                        attestRetryDelays: [1, 2], sleep: { _ in })
+    }
+
+    func testAppleServiceUnavailableIsRetriedWithTheSameKey() async {
+        final class Waits { var values = [UInt64]() }
+        let waits = Waits()
+        func run(failures: Int) async -> (Result<DeviceKeyRecord, DeviceEnrolment.Failure>, FakeAppAttestService, FakeEnrolmentServer) {
+            let service = FakeAppAttestService()
+            service.attestError = .serverUnavailable
+            service.attestErrorCount = failures
+            let server = FakeEnrolmentServer()
+            let enrolment = DeviceEnrolment(service: service, transport: server.transport, origin: "https://bank.example",
+                                            appId: "a", sdkVersion: "1",
+                                            attestRetryDelays: [10, 20], sleep: { waits.values.append($0) })
+            return (await enrolment.run(), service, server)
+        }
+
+        // Two failed tries, then Apple answers: one key, one challenge, enrolled.
+        var (result, service, server) = await run(failures: 2)
+        guard case .success = result else { return XCTFail("\(result)") }
+        XCTAssertEqual(service.attestCalls.count, 3)
+        XCTAssertEqual(Set(service.attestCalls).count, 1)
+        XCTAssertEqual(service.keys.count, 1)
+        XCTAssertEqual(server.calls.map { $0.path }, ["/device/attest/challenge", "/device/attest/enrol"])
+        XCTAssertEqual(waits.values, [10, 20])
+
+        // Still unreachable after the last wait: reported, nothing sent to enrol.
+        waits.values = []
+        (result, service, server) = await run(failures: 3)
+        XCTAssertEqual(result, .failure(.init(code: "DEVICE_ATTEST_SERVICE_UNAVAILABLE")))
+        XCTAssertEqual(service.attestCalls.count, 3)
+        XCTAssertTrue(server.enrolBodies.isEmpty)
+        XCTAssertEqual(waits.values, [10, 20])
+    }
+
+    func testCustomerMessageOnlyForFinalRefusals() {
+        for code in ["ATTEST_INTEGRITY_FAILED", "ATTEST_KEY_NOT_HARDWARE", "ATTEST_APP_NOT_REGISTERED"] {
+            XCTAssertNotNil(DeviceEnrolment.customerMessage(for: code), code)
+        }
+        for code in ["ATTEST_CHALLENGE_INVALID", "DEVICE_ATTEST_SERVICE_UNAVAILABLE", "DEVICE_ENROL_FAILED",
+                     "DEVICE_SIGNING_DISABLED", "DEVICE_APP_ATTEST_UNSUPPORTED", "SOMETHING_ELSE"] {
+            XCTAssertNil(DeviceEnrolment.customerMessage(for: code), code)
+        }
     }
 
     func testEnrolsWithTheSpecPayload() async throws {

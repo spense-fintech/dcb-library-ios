@@ -46,6 +46,10 @@ struct DeviceEnrolment {
     let origin: String
     let appId: String
     let sdkVersion: String
+    /// Waits before each further try when Apple's attestation service cannot be
+    /// reached, in nanoseconds. The same key and challenge are used again.
+    var attestRetryDelays: [UInt64] = [1_000_000_000, 3_000_000_000]
+    var sleep: (UInt64) async -> Void = { try? await Task.sleep(nanoseconds: $0) }
 
     /// Returns the enrolled key, or the reason there is none. Never throws.
     func run() async -> Result<DeviceKeyRecord, Failure> {
@@ -82,14 +86,25 @@ struct DeviceEnrolment {
         }
 
         // Spec 9.3: the client data hash is SHA-256 over the UTF-8 text of the challenge.
-        let attestationObject: Data
-        do {
-            attestationObject = try await service.attestKey(appAttestKeyId, clientDataHash: SpEncoding.sha256(Data(challenge.utf8)))
-        } catch {
-            return fail(error as? AppAttestFailure == .serverUnavailable
-                ? DeviceEnrolment.errorAttestServiceUnavailable
-                : DeviceEnrolment.errorAttestationFailed)
+        // Apple asks that a try which could not reach its service is repeated with the
+        // same key, not a new one.
+        let clientDataHash = SpEncoding.sha256(Data(challenge.utf8))
+        var attested: Data?
+        var triesLeft = attestRetryDelays
+        while attested == nil {
+            do {
+                attested = try await service.attestKey(appAttestKeyId, clientDataHash: clientDataHash)
+            } catch {
+                guard error as? AppAttestFailure == .serverUnavailable else {
+                    return fail(DeviceEnrolment.errorAttestationFailed)
+                }
+                guard !triesLeft.isEmpty else {
+                    return fail(DeviceEnrolment.errorAttestServiceUnavailable)
+                }
+                await sleep(triesLeft.removeFirst())
+            }
         }
+        guard let attestationObject = attested else { return fail(DeviceEnrolment.errorAttestationFailed) }
 
         // The thumbprint is taken over the public key, which only the attestation holds.
         guard let attestation = try? AppAttestAttestation(attestationObject: attestationObject),
@@ -118,6 +133,19 @@ struct DeviceEnrolment {
             return fail(DeviceEnrolment.errorKeyIdMismatch)
         }
         return .success(DeviceKeyRecord(origin: origin, appAttestKeyId: appAttestKeyId, keyId: keyId))
+    }
+
+    /// Text for the customer when enrolment was refused for good (spec section 4).
+    /// nil for reasons that can pass on a later try, which need no message.
+    static func customerMessage(for code: String) -> String? {
+        switch code {
+        case attestIntegrityFailed, attestKeyNotHardware:
+            return "This phone or app did not pass the bank's security check, so banking is not available on it. Use a phone that has not been modified and the app from the App Store."
+        case attestAppNotRegistered:
+            return "Banking is not available in this version of the app. Please update the app and try again."
+        default:
+            return nil
+        }
     }
 
     private static func code(in answer: [String: Any]?) -> String? {

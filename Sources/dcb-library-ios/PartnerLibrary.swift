@@ -81,6 +81,14 @@ public class PartnerLibrary {
         DeviceSigning.shared.deviceEnrolmentError()
     }
 
+    /// Text you can show the customer when the last `prepareDevice` was refused for a
+    /// reason they cannot retry past (the phone or the app did not pass the security
+    /// check). `nil` when it has not failed, or failed for a passing reason such as
+    /// the network.
+    public func deviceEnrolmentMessage() -> String? {
+        DeviceSigning.shared.deviceEnrolmentError().flatMap(DeviceEnrolment.customerMessage(for:))
+    }
+
     /// Earlier versions kept a 4-digit MPIN, its age and its lock-out time in
     /// UserDefaults. The SDK no longer has an MPIN; this deletes what was stored.
     static func removeStoredMPIN() {
@@ -325,7 +333,16 @@ public class PartnerLibrary {
                 if (toBindDevice) {
                     let isBound = !(SharedPreferenceManager.shared.getValue(forKey: "device_binding_id") ?? "").isEmpty
                     if (isBound) {
-                        completion(await DeviceOwnerGate.unlock(partner: partner))
+                        let outcome = await DeviceOwnerGate.unlock(partner: partner)
+                        if case .denied(let status) = outcome {
+                            // Tell the customer why, and let them try again, before
+                            // the partner app gets the refusal.
+                            await MainActor.run {
+                                self.presentOwnerCheck(on: viewController, partner: partner, refusedWith: status, completion: completion)
+                            }
+                        } else {
+                            completion(outcome)
+                        }
                     } else {
                         await MainActor.run {
                             self.presentDeviceBinding(on: viewController, bank: bank, partner: partner, completion: completion)
@@ -357,9 +374,33 @@ public class PartnerLibrary {
     }
 
     private func presentDeviceBinding(on viewController: UIViewController, bank: String, partner: String, completion: @escaping (DeviceBindingOutcome) -> Void) {
+        presentBindingScreen(on: viewController, completion: completion) { finish in
+            let viewModel = DeviceBindingViewModel(bank: bank, partner: partner, onSuccess: {
+                finish(.proceed)
+            }, onCancel: {
+                finish(.denied(status: DeviceOwnerGate.statusBindingCancelled))
+            })
+            return AnyView(DeviceBindingWaitingView(viewModel: viewModel))
+        }
+    }
+
+    /// The owner-check screen for a phone that is already bound, opened after the
+    /// check was refused: it shows why and offers another try.
+    private func presentOwnerCheck(on viewController: UIViewController, partner: String, refusedWith status: String, completion: @escaping (DeviceBindingOutcome) -> Void) {
+        presentBindingScreen(on: viewController, completion: completion) { finish in
+            AnyView(DeviceOwnerCheckView(partner: partner, onSuccess: {
+                finish(.proceed)
+            }, onCancel: { lastStatus in
+                finish(.denied(status: lastStatus ?? status))
+            }, initialStatus: status))
+        }
+    }
+
+    /// Presents a full-screen binding screen. `finish` runs once: it closes the
+    /// screen, then reports the outcome.
+    private func presentBindingScreen(on viewController: UIViewController, completion: @escaping (DeviceBindingOutcome) -> Void, content: (@escaping (DeviceBindingOutcome) -> Void) -> AnyView) {
         weak var presented: UIViewController?
         var finished = false
-        // Runs once: closes the binding screens, then reports the outcome.
         let finish: (DeviceBindingOutcome) -> Void = { outcome in
             DispatchQueue.main.async {
                 guard !finished else { return }
@@ -371,13 +412,7 @@ public class PartnerLibrary {
                 }
             }
         }
-        let viewModel = DeviceBindingViewModel(bank: bank, partner: partner, onSuccess: {
-            finish(.proceed)
-        }, onCancel: {
-            finish(.denied(status: DeviceOwnerGate.statusBindingCancelled))
-        })
-        let rootView = AnyView(DeviceBindingWaitingView(viewModel: viewModel))
-        let hostingController = UIHostingController(rootView: rootView)
+        let hostingController = UIHostingController(rootView: content(finish))
         hostingController.modalPresentationStyle = .fullScreen
         presented = hostingController
         // The loader may already be on screen; present over whatever is on top.

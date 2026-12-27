@@ -20,7 +20,7 @@ struct DeviceBindingWaitingView: View {
             case .failure:
                 FailureView(currentScreen: $viewModel.currentScreen)
             case .deviceauth:
-                DeviceOwnerCheckView(partner: viewModel.partner, onSuccess: viewModel.onSuccess, onCancel: viewModel.onCancel)
+                DeviceOwnerCheckView(partner: viewModel.partner, onSuccess: viewModel.onSuccess, onCancel: { _ in viewModel.onCancel() })
             }
             
             if viewModel.isLoading {
