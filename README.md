@@ -1,1 +1,174 @@
 # dcb-library-ios
+
+Swift package that opens the DCB Bank journey inside a partner's iOS app.
+
+## Install
+
+In Xcode: **File > Add Package Dependencies…** and enter
+
+```
+https://github.com/spense-fintech/dcb-library-ios.git
+```
+
+Version rule: **Up to Next Major** from the latest tag.
+
+## Use
+
+Initialise once, at app start:
+
+```swift
+import dcb_library_ios
+
+PartnerLibrarySingleton.shared.initialize(
+    withHostName: "https://{application_hostname}",
+    deviceBindingEnabled: false,
+    whitelistedUrls: ["api.razorpay.com"]
+)
+```
+
+Open the journey with a login token. Get the token from **your server**; do not create
+or sign it inside the app.
+
+```swift
+let library = PartnerLibrarySingleton.shared.instance
+
+try await library.open(on: viewController, token: token, module: "/banking/{bank}/…") { result in
+    switch result {
+    case .logout:
+        break                       // the customer logged out
+    case .redirect(let status):
+        break                       // the journey closed; see the status
+    }
+}
+```
+
+`library.isLoggedIn()` returns `true` when the customer still has a session.
+
+## Device binding and request signing (optional, off by default)
+
+This ties a session to the phone it was opened on and protects each sensitive call
+against replay. It is **off by default** and must stay off until we confirm it is live
+for your tenant on the environment you are using.
+
+### What the library does when it is on
+
+1. **Device key.** The library asks Apple's App Attest service to create an
+   elliptic-curve key (P-256) in the phone's Secure Enclave. The private key can never
+   leave the phone. Its identifier, the *device key id*, is a hash of the public key.
+2. **Enrolment.** The first time, the library asks our server for a challenge, has Apple
+   attest the key against it, and sends the attestation to our server. Our server checks
+   with Apple's certificate chain that the key is in real hardware and that the app is
+   your genuine app before it accepts the key.
+3. **Signed requests.** Once a key is enrolled, the library adds four headers to each of
+   its own calls to the bank host: `x-sp-key`, `x-sp-ts`, `x-sp-nonce` and `x-sp-sig`.
+   The bank's pages inside the library's WebView get their calls signed the same way.
+
+If any step fails (simulator, App Attest capability missing, no network, enrolment
+refused), the library carries on **unsigned**, exactly as it does with the feature off.
+Our server decides whether an unsigned call is acceptable.
+
+### 1. Add the App Attest capability
+
+In Xcode, select your app target > **Signing & Capabilities** > **+ Capability** >
+**App Attest**. This adds the entitlement
+`com.apple.developer.devicecheck.appattest-environment` to your app.
+
+- Leave the value as `development` for builds you run from Xcode. App Store and
+  TestFlight builds always use Apple's production environment, whatever the value.
+- Without the capability, enrolment fails and the library works unsigned.
+
+### 2. Turn it on
+
+```swift
+PartnerLibrarySingleton.shared.initialize(
+    withHostName: "https://{application_hostname}",
+    deviceBindingEnabled: false,
+    whitelistedUrls: ["api.razorpay.com"],
+    requestSigningEnabled: true
+)
+```
+
+The host must be an `https://` address; signing is never offered to a cleartext host.
+
+### 3. The one change in your app
+
+Before you ask your server for a token, ask the library for the device key id and send
+it to your server with your normal request. Your server adds it to the token call as
+`device_key_id`.
+
+```swift
+let library = PartnerLibrarySingleton.shared.instance
+
+// nil when the device could not enrol. Carry on either way.
+let deviceKeyId = await library.prepareDevice(module: module)
+
+let token = try await partnerApi.fetchDcbToken(deviceKeyId: deviceKeyId)
+try await library.open(on: viewController, token: token, module: module, callback: callback)
+```
+
+- `prepareDevice(module:)` enrols the device if needed and returns the device key id, or
+  `nil`. It makes network calls only until the device is enrolled; after that it answers
+  from the phone. Pass the same `module` you will pass to `open`.
+- `deviceKeyId()` returns the enrolled device key id, or `nil`, without any network call.
+- `deviceEnrolmentError()` returns the reason the last `prepareDevice` gave `nil`, for
+  your logs. Server reasons:
+
+  | Code | Meaning |
+  |------|---------|
+  | `ATTEST_CHALLENGE_INVALID` | The challenge expired or was already used. The library retries once by itself |
+  | `ATTEST_APP_NOT_REGISTERED` | The app's team id and bundle id are not registered with us for your tenant |
+  | `ATTEST_INTEGRITY_FAILED` | Apple's attestation did not verify (re-signed app, tampered device) |
+  | `ATTEST_KEY_NOT_HARDWARE` | The key is not hardware-backed |
+
+  Reasons that start with `DEVICE_` come from the phone itself:
+
+  | Code | Meaning |
+  |------|---------|
+  | `DEVICE_SIGNING_DISABLED` | `requestSigningEnabled` is off, or the host is not `https://` |
+  | `DEVICE_APP_ATTEST_UNSUPPORTED` | App Attest is not available: simulator, iOS below 14, or the capability is missing |
+  | `DEVICE_CHALLENGE_UNAVAILABLE` | Our server did not return a challenge |
+  | `DEVICE_KEY_GENERATION_FAILED` | The phone could not create the key |
+  | `DEVICE_ATTEST_SERVICE_UNAVAILABLE` | Apple's attestation service could not be reached; try again later |
+  | `DEVICE_ATTESTATION_FAILED` | Apple did not attest the key |
+  | `DEVICE_ENROL_FAILED` | The enrolment call failed |
+  | `DEVICE_KEY_ID_MISMATCH` | Our server answered for a different key |
+
+### What we need from you
+
+- The **Apple team id** and **bundle id** of every app that will use the feature, and
+  whether your test builds use the App Attest `development` environment, so we can
+  register them.
+- A server change: pass `device_key_id` in the server-to-server token call.
+
+### Requirements and limits
+
+- iOS 14 or later, on a real iPhone or iPad. App Attest does not work in the Simulator;
+  there `prepareDevice` returns `nil` and the library works unsigned.
+- A reinstall or a new phone creates a new key and enrols again.
+- Apple's servers must be reachable at enrolment.
+
+## Device binding: the MPIN is gone
+
+Earlier versions asked the customer to set a 4-digit MPIN, which the library kept on the
+phone. From this version the library has **no MPIN**:
+
+- Where device binding applies (`deviceBindingEnabled: true` and the customer has
+  finished onboarding), the library asks the phone to check its owner: Face ID, Touch ID
+  or the phone passcode. The library never sees, stores or sends a PIN, and the lock-out
+  after wrong attempts is the phone's own.
+- An MPIN stored by an earlier version is deleted the first time this version starts.
+  Customers are asked for Face ID, Touch ID or their passcode instead; there is nothing
+  for them to migrate.
+- The journey opens only after the check is passed. Otherwise your callback receives
+  `.redirect(status:)` with one of:
+
+  | Status | Meaning |
+  |--------|---------|
+  | `DEVICE_AUTH_FAILED` | The customer cancelled or did not pass the check |
+  | `DEVICE_AUTH_UNAVAILABLE` | The phone has no passcode, or Face ID cannot be used (see below) |
+  | `DEVICE_SESSION_FAILED` | The check passed but our server did not accept the device |
+  | `DEVICE_BINDING_CANCELLED` | The customer left the device verification screens |
+
+**Your `Info.plist` must contain `NSFaceIDUsageDescription`** if you use device binding.
+iOS ends an app that uses Face ID without it, so on a Face ID phone the library reports
+`DEVICE_AUTH_UNAVAILABLE` instead of asking.

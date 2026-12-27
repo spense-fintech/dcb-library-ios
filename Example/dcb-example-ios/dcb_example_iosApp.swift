@@ -15,7 +15,10 @@ struct dcb_example_iosApp: App {
         PartnerLibrarySingleton.shared.initialize(
             withHostName: EnvManager.hostName,
             deviceBindingEnabled: false,
-            whitelistedUrls: ["api.razorpay.com"]
+            whitelistedUrls: ["api.razorpay.com"],
+            // Device binding and request signing. Leave off until Spense confirms it is
+            // live for your tenant. Needs the App Attest capability on the app target.
+            requestSigningEnabled: false
         )
     }
 
