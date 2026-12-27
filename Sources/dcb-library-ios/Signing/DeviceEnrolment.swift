@@ -1,0 +1,127 @@
+//
+//  DeviceEnrolment.swift
+//  dcb-library-ios
+//
+//  One enrolment run (spec 3.1 and 9.3): challenge -> new App Attest key -> attestation
+//  bound to that challenge -> enrol.
+//
+
+import Foundation
+
+struct DeviceEnrolment {
+    /// Posts `body` to `path` (for example `/device/attest/challenge`, relative to the
+    /// SDK's API base) and returns the decoded answer. The SDK passes its normal
+    /// encrypted transport, so enrolment travels like every other native call.
+    typealias Transport = (_ path: String, _ body: [String: Any]) async throws -> [String: Any]
+
+    struct Failure: Error, Equatable {
+        let code: String
+    }
+
+    static let challengePath = "/device/attest/challenge"
+    static let enrolPath = "/device/attest/enrol"
+
+    // Server reasons (spec 9.3).
+    static let attestChallengeInvalid = "ATTEST_CHALLENGE_INVALID"
+    static let attestAppNotRegistered = "ATTEST_APP_NOT_REGISTERED"
+    static let attestIntegrityFailed = "ATTEST_INTEGRITY_FAILED"
+    static let attestKeyNotHardware = "ATTEST_KEY_NOT_HARDWARE"
+
+    // Local reasons, reported the same way. Names match the Android SDK where the
+    // situation is the same.
+    static let errorDisabled = "DEVICE_SIGNING_DISABLED"
+    static let errorUnsupported = "DEVICE_APP_ATTEST_UNSUPPORTED"
+    static let errorChallengeUnavailable = "DEVICE_CHALLENGE_UNAVAILABLE"
+    static let errorKeyGeneration = "DEVICE_KEY_GENERATION_FAILED"
+    static let errorAttestServiceUnavailable = "DEVICE_ATTEST_SERVICE_UNAVAILABLE"
+    static let errorAttestationFailed = "DEVICE_ATTESTATION_FAILED"
+    static let errorEnrolFailed = "DEVICE_ENROL_FAILED"
+    static let errorKeyIdMismatch = "DEVICE_KEY_ID_MISMATCH"
+
+    private static let platform = "ios"
+    private static let maxAttempts = 2
+
+    let service: AppAttestService
+    let transport: Transport
+    let origin: String
+    let appId: String
+    let sdkVersion: String
+
+    /// Returns the enrolled key, or the reason there is none. Never throws.
+    func run() async -> Result<DeviceKeyRecord, Failure> {
+        guard service.isSupported else { return .failure(Failure(code: DeviceEnrolment.errorUnsupported)) }
+        var last = Failure(code: DeviceEnrolment.errorEnrolFailed)
+        for _ in 0..<DeviceEnrolment.maxAttempts {
+            switch await attempt() {
+            case .success(let record):
+                return .success(record)
+            case .failure(let failure):
+                last = failure
+                // The challenge expired or was already used: one more try with a new
+                // challenge and a new key (a key can be attested only once). Every
+                // other reason would give the same answer again.
+                if failure.code != DeviceEnrolment.attestChallengeInvalid { return .failure(failure) }
+            }
+        }
+        return .failure(last)
+    }
+
+    private func attempt() async -> Result<DeviceKeyRecord, Failure> {
+        func fail(_ code: String) -> Result<DeviceKeyRecord, Failure> { .failure(Failure(code: code)) }
+
+        let challengeAnswer = try? await transport(DeviceEnrolment.challengePath, ["platform": DeviceEnrolment.platform])
+        guard let challenge = challengeAnswer?["challenge"] as? String, !challenge.isEmpty else {
+            return fail(DeviceEnrolment.code(in: challengeAnswer) ?? DeviceEnrolment.errorChallengeUnavailable)
+        }
+
+        let appAttestKeyId: String
+        do {
+            appAttestKeyId = try await service.generateKey()
+        } catch {
+            return fail(error as? AppAttestFailure == .unsupported ? DeviceEnrolment.errorUnsupported : DeviceEnrolment.errorKeyGeneration)
+        }
+
+        // Spec 9.3: the client data hash is SHA-256 over the UTF-8 text of the challenge.
+        let attestationObject: Data
+        do {
+            attestationObject = try await service.attestKey(appAttestKeyId, clientDataHash: SpEncoding.sha256(Data(challenge.utf8)))
+        } catch {
+            return fail(error as? AppAttestFailure == .serverUnavailable
+                ? DeviceEnrolment.errorAttestServiceUnavailable
+                : DeviceEnrolment.errorAttestationFailed)
+        }
+
+        // The thumbprint is taken over the public key, which only the attestation holds.
+        guard let attestation = try? AppAttestAttestation(attestationObject: attestationObject),
+              attestation.matches(appAttestKeyId: appAttestKeyId) else {
+            return fail(DeviceEnrolment.errorAttestationFailed)
+        }
+        let keyId = attestation.keyId
+
+        let body: [String: Any] = [
+            "platform": DeviceEnrolment.platform,
+            "challenge": challenge,
+            "key_id": keyId,
+            "public_key": attestation.spkiDer.base64EncodedString(),
+            "app_attest": attestationObject.base64EncodedString(),
+            "app_attest_key_id": appAttestKeyId,
+            "app_id": appId,
+            "sdk_version": sdkVersion,
+        ]
+        guard let answer = try? await transport(DeviceEnrolment.enrolPath, body) else {
+            return fail(DeviceEnrolment.errorEnrolFailed)
+        }
+        guard answer["status"] as? String == "enrolled" else {
+            return fail(DeviceEnrolment.code(in: answer) ?? DeviceEnrolment.errorEnrolFailed)
+        }
+        guard answer["key_id"] as? String == keyId else {
+            return fail(DeviceEnrolment.errorKeyIdMismatch)
+        }
+        return .success(DeviceKeyRecord(origin: origin, appAttestKeyId: appAttestKeyId, keyId: keyId))
+    }
+
+    private static func code(in answer: [String: Any]?) -> String? {
+        guard let code = answer?["code"] as? String, !code.isEmpty else { return nil }
+        return code
+    }
+}
