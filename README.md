@@ -139,8 +139,12 @@ try await library.open(on: viewController, token: token, module: module, callbac
 - **After such a refusal `open` does not open the journey.** The library shows the
   customer that text on its own screen and your callback receives
   `.redirect(status:)` with the `ATTEST_*` code. Every other enrolment failure stays
-  soft: the journey opens unsigned. This applies only with `requestSigningEnabled: true`
-  and only after a `prepareDevice` call in the same app run.
+  soft: the journey opens unsigned. This applies only with `requestSigningEnabled: true`.
+- With `requestSigningEnabled: true`, `open` enrols the device by itself when it is not
+  enrolled yet, so the refusal does not depend on your `prepareDevice` call. Still call
+  `prepareDevice` first: your server needs the device key id for the token call, and
+  `open` then has nothing left to do. While a phone is not enrolled, each `open` tries
+  again, which can add a few seconds when the network or Apple's service is failing.
 
 ### What we need from you
 

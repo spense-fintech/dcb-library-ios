@@ -83,8 +83,8 @@ public class PartnerLibrary {
 
     /// The text the library shows the customer when the last `prepareDevice` was
     /// refused for a reason they cannot retry past (the phone or the app did not pass
-    /// the security check). After such a refusal `open` shows this text and does not
-    /// open the journey. `nil` when it has not failed, or failed for a passing reason
+    /// the security check). `open` enrols by itself when needed, and after
+    /// such a refusal it shows this text and does not open the journey. `nil` when it has not failed, or failed for a passing reason
     /// such as the network.
     public func deviceEnrolmentMessage() -> String? {
         DeviceSigning.shared.deviceEnrolmentError().flatMap(DeviceEnrolment.customerMessage(for:))
@@ -441,17 +441,24 @@ class ViewTransitionCoordinator {
     }
     
     func startProcess(module: String, completion: @escaping (WebViewCallback) -> Void) {
-        // The server refused to enrol this phone or app for good: say so and stop.
-        if let refusal = DeviceSigning.shared.enrolmentRefusal() {
-            library.presentEnrolmentRefusal(on: viewController, code: refusal.code, message: refusal.message) { outcome in
-                if case .denied(let status) = outcome { completion(.redirect(status: status)) }
-            }
-            return
-        }
-
         presentLoaderView()
 
         Task { @MainActor in
+            // With request signing on, a phone that is not enrolled yet is enrolled
+            // here, so the refusal below does not depend on the partner app having
+            // called prepareDevice. Any failure other than a final refusal is soft.
+            if DeviceSigning.shared.isEnabled {
+                _ = await self.library.prepareDevice(module: module)
+            }
+            // The server refused to enrol this phone or app for good: say so and stop.
+            if let refusal = DeviceSigning.shared.enrolmentRefusal() {
+                self.library.presentEnrolmentRefusal(on: self.viewController, code: refusal.code, message: refusal.message) { outcome in
+                    self.dismissLoaderView()
+                    if case .denied(let status) = outcome { completion(.redirect(status: status)) }
+                }
+                return
+            }
+
             // The bank journey opens only after the device check has been passed
             // (where device binding applies).
             let outcome = await self.bindDevice(module: module)
