@@ -119,6 +119,17 @@ enum RequestSigning {
 
     /// `server_time` from a `SIG_CLOCK_SKEW` error body (spec 9.4), or nil for any other
     /// body. The body is read as plain JSON; the time may be a number or a numeric string.
+    /// The server no longer accepts this device key. The SDK forgets the key, so the
+    /// next `open` or `prepareDevice` enrols a new one.
+    static let codeKeyRevoked = "SIG_KEY_REVOKED"
+
+    /// True for a plain JSON error body whose `code` is `SIG_KEY_REVOKED`.
+    static func isKeyRevoked(in body: Data) -> Bool {
+        guard body.count <= 64 * 1024,
+              let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return false }
+        return json["code"] as? String == codeKeyRevoked
+    }
+
     static func clockSkewServerTime(in body: Data) -> Int64? {
         guard body.count <= 64 * 1024,
               let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],

@@ -14,6 +14,28 @@ class DeviceBindingViewModel: ObservableObject {
     @Published var isShowingMessageCompose = false
     @Published var deviceAuthCode = ""
     @Published var deviceId = 0
+    /// Where the binding SMS goes and the word it starts with. The server's answer
+    /// replaces these when it carries `sms_recipient` and `sms_keyword`.
+    var smsRecipient = DeviceBindingViewModel.defaultSmsRecipient
+    var smsKeyword = DeviceBindingViewModel.defaultSmsKeyword
+    static let defaultSmsRecipient = "9220592205"
+    static let defaultSmsKeyword = "CGFWT"
+
+    /// Takes the SMS target from the server's answer when it is well formed: a
+    /// recipient of digits (an optional leading +) and a keyword of letters and digits.
+    static func smsTarget(from response: [String: Any]) -> (recipient: String, keyword: String) {
+        var recipient = defaultSmsRecipient
+        var keyword = defaultSmsKeyword
+        if let value = response["sms_recipient"] as? String {
+            let digits = value.hasPrefix("+") ? String(value.dropFirst()) : value
+            if (5...15).contains(digits.count), digits.allSatisfy({ $0.isASCII && $0.isNumber }) { recipient = value }
+        }
+        if let value = response["sms_keyword"] as? String,
+           (1...20).contains(value.count), value.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) {
+            keyword = value
+        }
+        return (recipient, keyword)
+    }
     @Published var isLoading = false
     
     var timer: Timer? = nil

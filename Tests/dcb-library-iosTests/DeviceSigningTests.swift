@@ -247,6 +247,40 @@ final class DeviceSigningTests: XCTestCase {
         XCTAssertNotNil(signing.deviceKeyId())
     }
 
+    func testRevokedKeyIsForgottenAndNotRetried() async throws {
+        let store = InMemoryDeviceKeyStore()
+        let signing = await TestSigning.enrolled(store: store)
+        let oldKeyId = signing.deviceKeyId()
+        var count = 0
+        let (_, response) = try await signing.send(post(url)) { _ in
+            count += 1
+            return (Data(#"{"code":"SIG_KEY_REVOKED"}"#.utf8), TestSigning.response(self.url, status: 401))
+        }
+        XCTAssertEqual(count, 1)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 401)
+        XCTAssertNil(signing.deviceKeyId())
+        XCTAssertNil(store.load(origin: "https://bank.example"))
+
+        // The next enrolment makes a new key.
+        let newKeyId = await signing.prepareDevice(appId: { "a" }, sdkVersion: "1", transport: FakeEnrolmentServer().transport)
+        XCTAssertNotNil(newKeyId)
+        XCTAssertNotEqual(newKeyId, oldKeyId)
+    }
+
+    func testRevocationNeedsA401OnASignedCall() async throws {
+        // Another status, or the same words on an unsigned call, change nothing.
+        let signing = await TestSigning.enrolled()
+        _ = try await signing.send(post(url)) { _ in
+            (Data(#"{"code":"SIG_KEY_REVOKED"}"#.utf8), TestSigning.response(self.url, status: 400))
+        }
+        XCTAssertNotNil(signing.deviceKeyId())
+        let other = URL(string: "https://other.example/api")!
+        _ = try await signing.send(post(other)) { _ in
+            (Data(#"{"code":"SIG_KEY_REVOKED"}"#.utf8), TestSigning.response(other, status: 401))
+        }
+        XCTAssertNotNil(signing.deviceKeyId())
+    }
+
     func testLostKeyIsForgottenSoTheDeviceCanEnrolAgain() async {
         let service = FakeAppAttestService()
         let store = InMemoryDeviceKeyStore()

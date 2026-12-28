@@ -176,9 +176,16 @@ final class DeviceSigning {
     func send(_ request: URLRequest, using send: (URLRequest) async throws -> (Data, URLResponse)) async throws -> (Data, URLResponse) {
         let first = await signed(request)
         let answer = try await send(first.request)
-        guard first.isSigned,
-              (answer.1 as? HTTPURLResponse)?.statusCode == 401,
-              let serverTime = RequestSigning.clockSkewServerTime(in: answer.0) else { return answer }
+        guard first.isSigned, (answer.1 as? HTTPURLResponse)?.statusCode == 401 else { return answer }
+        if RequestSigning.isKeyRevoked(in: answer.0) {
+            // Forget the key this call was signed with; the next open enrols again.
+            if let keyId = first.request.value(forHTTPHeaderField: RequestSigning.headerKey),
+               let stale = locked({ record }), stale.keyId == keyId {
+                forget(stale)
+            }
+            return answer
+        }
+        guard let serverTime = RequestSigning.clockSkewServerTime(in: answer.0) else { return answer }
         clock.onServerTime(serverTime)
         let retry = await signed(request)
         guard retry.isSigned else { return answer }

@@ -28,7 +28,7 @@ struct DeviceBindingWaitingView: View {
             }
         }
         .sheet(isPresented: $viewModel.isShowingMessageCompose, onDismiss: viewModel.startPolling) {
-            MessageComposeView(recipients: ["9220592205"], body: "CGFWT \(viewModel.deviceAuthCode)")
+            MessageComposeView(recipients: [viewModel.smsRecipient], body: "\(viewModel.smsKeyword) \(viewModel.deviceAuthCode)")
         }
         .loader(isLoading: $viewModel.isLoading)
     }
