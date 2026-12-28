@@ -35,7 +35,6 @@ public class WebViewController: UIViewController, WKNavigationDelegate, WKUIDele
         if #available(iOS 15.0, *) {
             webConfiguration.mediaPlaybackRequiresUserAction = false
         }
-        webConfiguration.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
         if #available(iOS 14.0, *) {
             webConfiguration.defaultWebpagePreferences.allowsContentJavaScript = true
         }
@@ -89,17 +88,12 @@ public class WebViewController: UIViewController, WKNavigationDelegate, WKUIDele
         
         
         
-        if let cookies = HTTPCookieStorage.shared.cookies {
-            for cookie in cookies {
-            }
-        }
-        
         //        webView.configuration.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
         //        webView.configuration.mediaTypesRequiringUserActionForPlayback = []
         
         loadRequestWithCookies(completion: { error in
             if let error = error {
-                print("Error loading webView: \(error)")
+                sdkLog("Error loading webView: \(error)")
             }
         })
     }
@@ -127,7 +121,10 @@ public class WebViewController: UIViewController, WKNavigationDelegate, WKUIDele
     }
     
     func loadRequestWithCookies(completion: @escaping (Error?) -> Void) {
-        let cookies = HTTPCookieStorage.shared.cookies ?? []
+        // Only the bank's cookies go into the WebView, not every cookie the host app holds.
+        let cookies = (HTTPCookieStorage.shared.cookies ?? []).filter {
+            WebNavigationPolicy.cookieBelongsToBank(domain: $0.domain, hostName: EnvManager.hostName)
+        }
         let cookieStore = cookieStore
         
         let dispatchGroup = DispatchGroup()
@@ -158,7 +155,7 @@ public class WebViewController: UIViewController, WKNavigationDelegate, WKUIDele
         self.urlString = urlString
         loadRequestWithCookies { error in
             if let error = error {
-                print("Error reloading WebView: \(error)")
+                sdkLog("Error reloading WebView: \(error)")
             }
         }
     }
@@ -168,7 +165,7 @@ public class WebViewController: UIViewController, WKNavigationDelegate, WKUIDele
     }
     
     public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        print("WebView navigation failed: \(error)")
+        sdkLog("WebView navigation failed: \(error)")
     }
     
     public func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
@@ -198,7 +195,7 @@ extension WebViewController: WKScriptMessageHandler {
     public func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.name == "spense_library" {
             if let messageBody = message.body as? String {
-                print("Received message from web: \(messageBody)")
+                _ = messageBody
                 // Handle the message or perform an action based on the message content
             }
         }
@@ -213,69 +210,32 @@ extension WebViewController {
             return
         }
         
-        // Convert your logic to Swift
-        let urlString = url.absoluteString
-        
-        print(urlString)
-        
-        if urlString.contains(".pdf") ||
-            urlString.lowercased().contains("/pdf") ||
-            urlString.contains("/download") ||
-            urlString.contains("/statements") {
+        switch WebNavigationPolicy.decide(url: url, hostName: EnvManager.hostName, whitelistedUrls: EnvManager.whitelistedUrls) {
+        case .close(let status):
+            if let status = status {
+                completion(.redirect(status: status))
+            }
+            decisionHandler(.cancel)
+            dismissWebView()
+        case .download:
             handleFileDownload(url: url, decisionHandler: decisionHandler)
-            return
-        }
-        
-        if urlString.contains("api/user/redirect?status=") {
-            if let status = url.query?.components(separatedBy: "=").last {
-                // Call the onRedirect callback and pass the status
-                completion(.redirect(status: status))
+        case .allow:
+            decisionHandler(.allow)
+        case .openExternally:
+            openURLExternally(url) {
+                decisionHandler(.cancel)
             }
-            decisionHandler(.cancel)
-            dismissWebView()
-            //self.dismiss(animated: true)
-            return
-        }
-        
-        
-        
-        if urlString.contains("api/user/session-expired?status=") {
-            if let status = url.query?.components(separatedBy: "=").last {
-                completion(.redirect(status: status))
-            }
-            decisionHandler(.cancel)
-            dismissWebView()
-            //self.dismiss(animated: true)
-            return
-        }
-        
-        if url.absoluteString.contains("api/user/redirect") {
-            let status = url.lastPathComponent
-            completion(.redirect(status: "USER_CLOSED"))
-            decisionHandler(.cancel) // Stop loading since we're handling it
-            dismissWebView()
-            //self.dismiss(animated: true)
-            return
-        }
-        
-        // Loop through whitelisted URLs to find a match
-        for whitelistedUrl in EnvManager.whitelistedUrls {
-            if urlString.contains(whitelistedUrl) || urlString.contains(EnvManager.hostName) {
-                // If URL matches whitelisted URL or the environment manager's hostname, load it inside the WebView
-                decisionHandler(.allow)
-                return
-            }
-        }
-        
-        // If URL does not match any condition, open it externally
-        openURLExternally(url) {
-            decisionHandler(.cancel)
         }
     }
     
     @available(iOS 15.0, *)
     public func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
-        print("Media capture permission requested for type: \(type)")
+        // Camera and microphone go only to the bank's pages and to allow-listed hosts.
+        guard WebNavigationPolicy.isAllowedOrigin(scheme: origin.protocol, host: origin.host, port: origin.port,
+                                                  hostName: EnvManager.hostName, whitelistedUrls: EnvManager.whitelistedUrls) else {
+            decisionHandler(.deny)
+            return
+        }
         handleMediaPermission(type: type) { granted in
             decisionHandler(granted ? .grant : .deny)
         }
@@ -410,23 +370,23 @@ extension WebViewController {
         if let navigationController = self.navigationController {
             if let originalVC = originalViewController {
                 if navigationController.viewControllers.contains(where: { $0 === originalVC }) {
-                    debugPrint("Original VC found in navigation stack, popping to it")
+                    sdkLog("Original VC found in navigation stack, popping to it")
                     completion?()
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                         navigationController.popToViewController(originalVC, animated: animated)
                     }
                 } else {
-                    debugPrint("Original VC not in navigation stack")
+                    sdkLog("Original VC not in navigation stack")
                 }
             } else {
-                debugPrint("dismissing ")
+                sdkLog("dismissing")
                 completion?()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                     navigationController.popViewController(animated: true)
                 }
             }
         } else {
-            debugPrint("No navigation controller, dismissing modally")
+            sdkLog("No navigation controller, dismissing modally")
             self.dismiss(animated: animated, completion: completion)
         }
     }
@@ -437,7 +397,9 @@ extension WebViewController {
             if let tempLocalUrl = tempLocalUrl, error == nil {
                 // Generate a unique file name in the cache directory
                 if let cachesDirectory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
-                    let fileName = response?.suggestedFilename ?? url.lastPathComponent
+                    // Last path component only, so the name cannot point outside the folder.
+                    let suggested = (response?.suggestedFilename ?? url.lastPathComponent) as NSString
+                    let fileName = suggested.lastPathComponent.isEmpty ? "download" : suggested.lastPathComponent
                     let destinationUrl = cachesDirectory.appendingPathComponent(fileName)
                     
                     do {
@@ -456,7 +418,7 @@ extension WebViewController {
                             documentController.presentPreview(animated: true)
                         }
                     } catch {
-                        print("Error handling file: \(error)")
+                        sdkLog("Error handling file: \(error)")
                     }
                 }
             }

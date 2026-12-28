@@ -8,6 +8,8 @@
 import Foundation
 import CommonCrypto
 
+/// FOR INTERNAL TESTING ONLY. Do not copy this into an app: a client secret inside an
+/// app can be read by anyone who has the app. A partner's server signs the token.
 struct JWTHelper {
 
     /// Generates a signed JWT token (HS256) matching the Flutter logic:

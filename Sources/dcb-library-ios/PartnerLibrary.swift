@@ -105,7 +105,6 @@ public class PartnerLibrary {
         let tempVC = UIViewController()
         let webVC = await WebViewController(urlString: preloadURL, originalViewController: tempVC) { _ in
             // This callback can be empty since it’s just preloading.
-            debugPrint("here")
         }
         // Trigger view loading so that the WebView begins loading content.
         await clearWebViewCacheAndCookies()
@@ -133,22 +132,28 @@ public class PartnerLibrary {
         return try await NetworkManager.shared.makeRequest(url: URL(string: ServiceNames.LOGIN)!, method: "POST", jsonPayload: ["token": token])
     }
     
+    /// Removes the WebView data of the bank host only. The host app's other web data
+    /// is left alone.
     private func clearWebViewCacheAndCookies() async {
-        // Clear WKWebsiteDataStore
-        
-        debugPrint("Clearing cookies....")
-        
-//        HTTPCookieStorage.shared.removeCookies(since: Date.distantPast)
-        // print("[WebCacheCleaner] All cookies deleted")
-        
-        WKWebsiteDataStore.default().fetchDataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes()) { records in
-            records.forEach { record in
-                WKWebsiteDataStore.default().removeData(ofTypes: record.dataTypes, for: [record], completionHandler: {})
-                //  print("[WebCacheCleaner] Record \(record) deleted")
+        let hostName = EnvManager.hostName
+        let store = WKWebsiteDataStore.default()
+        store.fetchDataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes()) { records in
+            let bankRecords = records.filter {
+                WebNavigationPolicy.dataRecordBelongsToBank(displayName: $0.displayName, hostName: hostName)
             }
+            guard !bankRecords.isEmpty else { return }
+            store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), for: bankRecords, completionHandler: {})
         }
-        
-        debugPrint("Cleared all WebView cache and cookies")
+    }
+
+    /// Deletes the bank's cookies from the native client, so a new login never rides
+    /// on the previous customer's session.
+    static func clearBankSessionCookies() {
+        let storage = HTTPCookieStorage.shared
+        for cookie in storage.cookies ?? []
+        where WebNavigationPolicy.cookieBelongsToBank(domain: cookie.domain, hostName: EnvManager.hostName) {
+            storage.deleteCookie(cookie)
+        }
     }
     
     public func publicApi(
@@ -190,7 +195,7 @@ public class PartnerLibrary {
 
             return true
         } catch {
-            debugPrint("isLoggedIn check failed: \(error)")
+            sdkLog("isLoggedIn check failed: \(error)")
             return false
         }
     }
@@ -200,7 +205,7 @@ public class PartnerLibrary {
     
     public func sdkLogin(token: String, partner: String) async throws -> JSON {
         // 1) Login
-        print("entered login")
+        PartnerLibrary.clearBankSessionCookies()
         var loginResponse = try await login(token: token)
 
         let loginCode = loginResponse["code"] as? String
@@ -275,8 +280,8 @@ public class PartnerLibrary {
         //                    viewTransitionCoordinator.startProcess(module: module, completion: callback)
         //                }
         //            } else {
-        let loginResponse = try await login(token: token)
-        print("loginResponse: \(loginResponse)")
+        PartnerLibrary.clearBankSessionCookies()
+        _ = try await login(token: token)
         DispatchQueue.main.async {
             // Pass the original view controller directly
             let viewTransitionCoordinator = ViewTransitionCoordinator(viewController: viewController)
@@ -316,11 +321,8 @@ public class PartnerLibrary {
         
         let onboardingNext = try await NetworkManager.shared.makeRequest(url: URL(string: ServiceNames.BANKING_ONBOARDING_NEXT.dynamicParams(with: ["bank": bank]))!, method: "GET")
         
-        if (onboardingNext["path"] != nil && ((onboardingNext["path"] as! String).contains("/onboarding/success")) || ((onboardingNext["path"] as! String).contains("/onboarding/complete"))) {
-            return true
-        }
-        
-        return false
+        guard let path = onboardingNext["path"] as? String else { return false }
+        return path.contains("/onboarding/success") || path.contains("/onboarding/complete")
     }
     
     /// Decides whether the bank journey may open.
@@ -351,13 +353,11 @@ public class PartnerLibrary {
                     }
                 } else {
                     let parameters = await ["device_uuid": UIDevice.current.identifierForVendor?.uuidString, "manufacturer": "Apple", "model": UIDevice.modelName, "os": "iOS", "os_version": UIDevice.current.systemVersion, "app_version": PackageInfo.version] as [String : Any]
-                    debugPrint(parameters)
-                    let response = try await NetworkManager.shared.makeRequest(url: URL(string: ServiceNames.DEVICE_SESSION.dynamicParams(with: ["partner": partner]))!, method: "POST", jsonPayload: parameters)
-                    debugPrint("Bind Device to Session response: \(response)")
+                    _ = try await NetworkManager.shared.makeRequest(url: URL(string: ServiceNames.DEVICE_SESSION.dynamicParams(with: ["partner": partner]))!, method: "POST", jsonPayload: parameters)
                     completion(.proceed)
                 }
             } catch {
-                debugPrint(error)
+                sdkLog("Device binding check failed: \(error)")
                 completion(.proceed)
             }
         }
@@ -505,7 +505,6 @@ class ViewTransitionCoordinator {
         }
         return await withCheckedContinuation { continuation in
             library.bindDevice(on: viewController, bank: bank, partner: partner) { outcome in
-                debugPrint("bind device complete")
                 continuation.resume(returning: outcome)
             }
         }
@@ -536,12 +535,11 @@ class ViewTransitionCoordinator {
             }
             
             if let navController = self.viewController.navigationController {
-                debugPrint("Using view controller's navigation controller: \(navController)")
+                sdkLog("Using the view controller's navigation controller")
                 navController.pushViewController(webVC, animated: false)
                 navController.setNavigationBarHidden(EnvManager.navigationBarDisabled, animated: false)
-                debugPrint("Navigation stack after push: \(navController.viewControllers)")
             } else {
-                debugPrint("No navigation controller found, falling back to modal presentation")
+                sdkLog("No navigation controller found, falling back to modal presentation")
                 let navVC = UINavigationController(rootViewController: webVC)
                 navVC.modalPresentationStyle = .fullScreen
                 navVC.setNavigationBarHidden(EnvManager.navigationBarDisabled, animated: false)

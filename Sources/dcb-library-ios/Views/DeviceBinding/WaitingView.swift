@@ -27,7 +27,7 @@ struct WaitingView: View {
                 viewModel.currentScreen = .failure
             }
         } catch {
-            print(error)
+            sdkLog("\(error)")
             viewModel.isLoading = false
             viewModel.currentScreen = .failure
         }

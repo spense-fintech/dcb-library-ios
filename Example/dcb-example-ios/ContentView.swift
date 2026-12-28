@@ -128,9 +128,11 @@ struct ContentView: View {
 
         Task {
             do {
-                // Generate JWT token locally (same as Flutter logic)
+                // FOR INTERNAL TESTING ONLY. This example signs the login token inside the
+                // app so it can run without a server. A real app must never hold the
+                // client secret: its own server creates and signs the token, and the app
+                // only receives it.
                 let token = JWTHelper.generateToken(prospectId: prospectId.trimmingCharacters(in: .whitespaces))
-                print("Generated token: \(token)")
 
                 let library = PartnerLibrarySingleton.shared.instance
 

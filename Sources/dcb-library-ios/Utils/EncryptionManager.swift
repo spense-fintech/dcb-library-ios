@@ -24,7 +24,7 @@ struct EncryptionManager {
             // Combine IV, ciphertext, and tag
             return iv + sealedBox.ciphertext + sealedBox.tag
         } catch {
-            print("Encryption error: \(error)")
+            sdkLog("Encryption error: \(error)")
             return nil
         }
     }
@@ -34,7 +34,7 @@ struct EncryptionManager {
         let tagLength = 16
         
         guard encryptedData.count > 12 + tagLength else {
-            print("Decryption error: Data too short")
+            sdkLog("Decryption error: Data too short")
             return nil
         }
         
@@ -42,7 +42,7 @@ struct EncryptionManager {
         let tagAndCiphertext = encryptedData.dropFirst(12)
         guard let tag = tagAndCiphertext.suffix(tagLength) as? Data,
               let ciphertext = tagAndCiphertext.dropLast(tagLength) as? Data else {
-            print("Decryption error: Unable to extract tag and ciphertext")
+            sdkLog("Decryption error: Unable to extract tag and ciphertext")
             return nil
         }
         
@@ -52,7 +52,7 @@ struct EncryptionManager {
             let decryptedData = try AES.GCM.open(sealedBox, using: key)
             return String(data: decryptedData, encoding: .utf8)
         } catch {
-            print("Decryption error: \(error)")
+            sdkLog("Decryption error: \(error)")
             return nil
         }
     }
@@ -60,14 +60,14 @@ struct EncryptionManager {
     static func encryptRSA(dataToEncrypt: Data, publicKey: SecKey) -> String? {
         let algorithm: SecKeyAlgorithm = .rsaEncryptionOAEPSHA256
         guard SecKeyIsAlgorithmSupported(publicKey, .encrypt, algorithm) else {
-            print("Algorithm not supported.")
+            sdkLog("Algorithm not supported.")
             return nil
         }
         
         var error: Unmanaged<CFError>?
         guard let cipherText = SecKeyCreateEncryptedData(publicKey, algorithm, dataToEncrypt as CFData, &error) else {
             if let error = error?.takeRetainedValue() {
-                print("Encryption error: \(error)")
+                sdkLog("Encryption error: \(error)")
             }
             return nil
         }
@@ -77,20 +77,20 @@ struct EncryptionManager {
     
     static func decryptRSA(base64EncodedString: String, privateKey: SecKey) -> String? {
         guard let dataToDecrypt = Data(base64Encoded: base64EncodedString) else {
-            print("Failed to decode base64 string")
+            sdkLog("Failed to decode base64 string")
             return nil
         }
         
         let algorithm: SecKeyAlgorithm = .rsaEncryptionOAEPSHA256
         guard SecKeyIsAlgorithmSupported(privateKey, .decrypt, algorithm) else {
-            print("Algorithm not supported.")
+            sdkLog("Algorithm not supported.")
             return nil
         }
         
         var error: Unmanaged<CFError>?
         guard let clearText = SecKeyCreateDecryptedData(privateKey, algorithm, dataToDecrypt as CFData, &error) else {
             if let error = error?.takeRetainedValue() {
-                print("Decryption error: \(error)")
+                sdkLog("Decryption error: \(error)")
             }
             return nil
         }
@@ -229,14 +229,14 @@ struct EncryptionManager {
             .replacingOccurrences(of: "\n", with: "")
             .replacingOccurrences(of: " ", with: "") // Ensure no spaces are included
         
-        print("Base64 String Length: \(base64String.count)")
+        sdkLog("Base64 String Length: \(base64String.count)")
         
         guard let data = Data(base64Encoded: base64String) else {
-            print("Failed to convert base64 string to Data")
+            sdkLog("Failed to convert base64 string to Data")
             throw NetworkError.invalidPrivateKey
         }
         
-        print("Data Length: \(data.count) bytes")
+        sdkLog("Data Length: \(data.count) bytes")
         
         let options: [String: Any] = [
             kSecAttrKeyType as String: kSecAttrKeyTypeRSA,
@@ -246,7 +246,7 @@ struct EncryptionManager {
         var error: Unmanaged<CFError>?
         guard let privateKey = SecKeyCreateWithData(data as CFData, options as CFDictionary, &error) else {
             if let error = error {
-                print("Error creating private key: \(error.takeRetainedValue())")
+                sdkLog("Error creating private key: \(error.takeRetainedValue())")
             }
             throw NetworkError.invalidPrivateKey
         }
