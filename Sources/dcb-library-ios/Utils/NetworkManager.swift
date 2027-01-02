@@ -54,7 +54,11 @@ public class NetworkManager {
             }
         }
         
-        let (data, _) = try await session.data(for: request)
+        // Adds the four x-sp-* headers when request signing is on and this device is
+        // enrolled; otherwise the request goes out exactly as before. The signature
+        // covers `httpBody` as set above, i.e. the body after encryption.
+        let session = self.session
+        let (data, _) = try await DeviceSigning.shared.send(request) { try await session.data(for: $0) }
         
         do {
             let json = try JSONSerialization.jsonObject(with: data, options: [.allowFragments])

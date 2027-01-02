@@ -21,6 +21,11 @@ public class WebViewController: UIViewController, WKNavigationDelegate, WKUIDele
         webConfiguration.applicationNameForUserAgent = "Version/8.0.2 Safari/600.2.5"
         let userContentController = WKUserContentController()
         userContentController.add(self, name: "iosListener")
+        // The signer channel exists only when request signing is on. It answers the top
+        // frame of the bank origin and nothing else (see SignerScriptMessageHandler).
+        if #available(iOS 14.0, *), DeviceSigning.shared.isEnabled {
+            userContentController.addScriptMessageHandler(SignerScriptMessageHandler(), contentWorld: .page, name: SignerScriptMessageHandler.channelName)
+        }
         webConfiguration.userContentController = userContentController
         webConfiguration.websiteDataStore = WKWebsiteDataStore.default()
         webConfiguration.preferences.javaScriptEnabled = true
@@ -428,7 +433,7 @@ extension WebViewController {
     private func handleFileDownload(url: URL, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         
         let session = URLSession.shared
-        let task = session.downloadTask(with: url) { (tempLocalUrl, response, error) in
+        let completionHandler: @Sendable (URL?, URLResponse?, Error?) -> Void = { (tempLocalUrl, response, error) in
             if let tempLocalUrl = tempLocalUrl, error == nil {
                 // Generate a unique file name in the cache directory
                 if let cachesDirectory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
@@ -456,7 +461,16 @@ extension WebViewController {
                 }
             }
         }
-        task.resume()
+        if DeviceSigning.shared.isEnabled {
+            // A statement download is a native call: sign it when it goes to the bank
+            // origin and a key is enrolled. Otherwise it is sent as before.
+            Task {
+                let request = await DeviceSigning.shared.signed(URLRequest(url: url)).request
+                session.downloadTask(with: request, completionHandler: completionHandler).resume()
+            }
+        } else {
+            session.downloadTask(with: url, completionHandler: completionHandler).resume()
+        }
         decisionHandler(.cancel)
     }
     

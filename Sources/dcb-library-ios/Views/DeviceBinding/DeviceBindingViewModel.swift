@@ -22,15 +22,15 @@ class DeviceBindingViewModel: ObservableObject {
     var bank: String
     var partner: String
     var onSuccess: () -> Void
-    var onReset: () -> Void
+    var onCancel: () -> Void
     
     private var deviceAuthCodeCancellable: AnyCancellable?
     
-    init(bank: String, partner: String, onSuccess: @escaping () -> Void, onReset: @escaping () -> Void) {
+    init(bank: String, partner: String, onSuccess: @escaping () -> Void, onCancel: @escaping () -> Void) {
         self.bank = bank
         self.partner = partner
         self.onSuccess = onSuccess
-        self.onReset = onReset
+        self.onCancel = onCancel
 
         deviceAuthCodeCancellable = $deviceAuthCode
             .sink { [weak self] newValue in
@@ -69,7 +69,7 @@ class DeviceBindingViewModel: ObservableObject {
                 SharedPreferenceManager.shared.setValue(deviceBindingId, forKey: "device_binding_id")
                 SharedPreferenceManager.shared.setValue("\(deviceId)", forKey: "device_id")
                 DispatchQueue.main.async {
-                    self.currentScreen = .mpinsetup // Navigate to success view
+                    self.currentScreen = .deviceauth // Confirm with the phone's own check
                 }
             } else if response["status"] as? String == "FAILURE" {
                 timer?.invalidate()

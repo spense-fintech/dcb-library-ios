@@ -134,6 +134,15 @@ struct ContentView: View {
 
                 let library = PartnerLibrarySingleton.shared.instance
 
+                // With request signing on, this enrols the device and returns its device
+                // key id (nil when signing is off or the device cannot enrol). A real app
+                // sends it to its own server with the request for a login token, and the
+                // server passes it to the token API as `device_key_id`.
+                let deviceKeyId = await library.prepareDevice(module: EnvManager.module)
+                if deviceKeyId == nil, let reason = library.deviceEnrolmentError() {
+                    print("Device not enrolled: \(reason)")
+                }
+
                 try await library.open(
                     on: vc,
                     token: token,
