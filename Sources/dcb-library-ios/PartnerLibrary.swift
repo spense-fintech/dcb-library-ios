@@ -423,14 +423,28 @@ public class PartnerLibrary {
         return topMostViewController!
     }
     
+    /// The one answer with no next page that is normal: the customer has not chosen an
+    /// account type yet, so onboarding is not finished and binding does not apply.
+    private static let accountTypeNotSet = "BANK_ONBOARDING_ACCOUNT_TYPE_SET"
+
+    /// The server named no next page and gave no reason the library knows.
+    struct NoNextPage: Error {
+        let code: String?
+    }
+
+    /// Whether device binding applies. Throws when the answer does not say.
     func checkDeviceBinding(bank: String) async throws -> Bool {
         if !deviceBindingEnabled {
             return false
         }
         
-        let onboardingNext = try await NetworkManager.shared.makeRequest(url: URL(string: ServiceNames.BANKING_ONBOARDING_NEXT.dynamicParams(with: ["bank": bank]))!, method: "GET")
-        
-        guard let path = onboardingNext["path"] as? String else { return false }
+        let next = try await send(URL(string: ServiceNames.BANKING_ONBOARDING_NEXT.dynamicParams(with: ["bank": bank]))!, "GET", nil)
+
+        guard let path = next["path"] as? String, !path.isEmpty else {
+            let code = next["code"] as? String
+            if code == Self.accountTypeNotSet { return false }
+            throw NoNextPage(code: code)
+        }
         return path.contains("/onboarding/success") || path.contains("/onboarding/complete")
     }
     
