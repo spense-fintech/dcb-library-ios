@@ -51,6 +51,12 @@ login too.
 
 `library.isLoggedIn()` returns `true` when the customer still has a session.
 
+### Jailbroken phones
+
+On a real phone the library looks for common signs of a jailbreak and sends what it finds
+to our server with the login and device enrolment calls. It does not block anyone by
+itself. Include this where you describe the data your app collects.
+
 ### What the WebView loads
 
 - Pages of your configured host always load inside the library.

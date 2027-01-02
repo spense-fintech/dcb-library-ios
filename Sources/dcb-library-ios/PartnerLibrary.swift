@@ -26,6 +26,7 @@ public class PartnerLibrary {
     // What `open` reaches outside this class. Tests replace these: they have no bank
     // to call and no screen to show.
     var signing = DeviceSigning.shared
+    var jailbreakSignals: () -> [String]? = { JailbreakCheck.report }
     var send: (_ url: URL, _ method: String, _ body: [String: Any]?) async throws -> [String: Any] = { url, method, body in
         try await NetworkManager.shared.makeRequest(url: url, method: method, jsonPayload: body)
     }
@@ -180,7 +181,9 @@ public class PartnerLibrary {
     static let statusLoginFailed = "USER_LOGIN_FAILED"
 
     private func login(token: String) async throws -> [String: Any] {
-        return try await send(URL(string: ServiceNames.LOGIN)!, "POST", ["token": token])
+        var body: [String: Any] = ["token": token]
+        body[JailbreakCheck.field] = jailbreakSignals()
+        return try await send(URL(string: ServiceNames.LOGIN)!, "POST", body)
     }
     
     /// Removes the WebView data of the bank host only. The host app's other web data

@@ -51,6 +51,7 @@ struct DeviceEnrolment {
     /// reached, in nanoseconds. The same key and challenge are used again.
     var attestRetryDelays: [UInt64] = [1_000_000_000, 3_000_000_000]
     var sleep: (UInt64) async -> Void = { try? await Task.sleep(nanoseconds: $0) }
+    var jailbreakSignals: [String]? = JailbreakCheck.report
 
     /// Returns the enrolled key, or the reason there is none. Never throws.
     func run() async -> Result<DeviceKeyRecord, Failure> {
@@ -114,7 +115,7 @@ struct DeviceEnrolment {
         }
         let keyId = attestation.keyId
 
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "platform": DeviceEnrolment.platform,
             "challenge": challenge,
             "key_id": keyId,
@@ -124,6 +125,7 @@ struct DeviceEnrolment {
             "app_id": appId,
             "sdk_version": sdkVersion,
         ]
+        body[JailbreakCheck.field] = jailbreakSignals
         guard let answer = try? await transport(DeviceEnrolment.enrolPath, body) else {
             return fail(DeviceEnrolment.errorEnrolFailed)
         }
