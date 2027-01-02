@@ -42,6 +42,13 @@ try await library.open(on: viewController, token: token, module: "/banking/{bank
 }
 ```
 
+If our server does not accept the login token, the journey does not open: your callback
+receives `.redirect(status:)` with the server's code, usually `USER_TOKEN_UNAUTHORIZED`
+(the token is expired, already used or not valid for this phone), or `USER_LOGIN_FAILED`
+if it gave none. Get a new token from your server and call `open` again. A call that gets
+no answer at all still makes `open` throw. Earlier versions opened the page after a refused
+login too.
+
 `library.isLoggedIn()` returns `true` when the customer still has a session.
 
 ### What the WebView loads
