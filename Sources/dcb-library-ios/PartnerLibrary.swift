@@ -23,7 +23,8 @@ public class PartnerLibrary {
     }
     private var deeplinkScreenMap: [String: String] = [:]
     
-    init(hostName: String, deviceBindingEnabled: Bool, whitelistedUrls: Array<String>, navigationBarDisabled: Bool, requestSigningEnabled: Bool = false
+    init(hostName: String, deviceBindingEnabled: Bool, whitelistedUrls: Array<String>, navigationBarDisabled: Bool, requestSigningEnabled: Bool = false,
+         certificatePins: [String] = [], certificatePinningMode: CertificatePinningMode = .off
          // , deeplinkScreenMap:[String: String]
     ) {
         self.hostName = hostName
@@ -34,6 +35,8 @@ public class PartnerLibrary {
         EnvManager.whitelistedUrls = whitelistedUrls
         EnvManager.navigationBarDisabled = navigationBarDisabled
         EnvManager.requestSigningEnabled = requestSigningEnabled
+        // Before any network call or WebView load.
+        CertificatePinning.shared.configure(mode: certificatePinningMode, pins: certificatePins, hostName: hostName)
         // Must run before the WebView is created: the WebView registers the signer
         // channel only when signing is on.
         DeviceSigning.shared.configure(enabled: requestSigningEnabled, hostName: hostName)
@@ -44,6 +47,13 @@ public class PartnerLibrary {
         }
     }
     public func getDeeplinkScreenMap() -> [String: String]{ return deeplinkScreenMap}
+
+    /// Called on the main thread with the host name each time the configured host
+    /// presents no pinned key (in `.reportOnly` and in `.enforce`). Use it to log the
+    /// event to your own monitoring.
+    public var onCertificatePinMismatch: ((_ host: String) -> Void)? {
+        didSet { CertificatePinning.shared.setMismatchHandler(onCertificatePinMismatch) }
+    }
 
     // MARK: - Device binding and request signing
 
@@ -280,6 +290,23 @@ public class PartnerLibrary {
         //                    viewTransitionCoordinator.startProcess(module: module, completion: callback)
         //                }
         //            } else {
+        // With request signing on, a phone that is not enrolled yet is enrolled here,
+        // before the login token is used, so the refusal below does not depend on the
+        // partner app having called prepareDevice. Any failure other than a final
+        // refusal is soft.
+        if DeviceSigning.shared.isEnabled {
+            _ = await prepareDevice(module: module)
+        }
+        // The server refused to enrol this phone or app for good: say so and stop.
+        if let refusal = DeviceSigning.shared.enrolmentRefusal() {
+            await MainActor.run {
+                self.presentEnrolmentRefusal(on: viewController, code: refusal.code, message: refusal.message) { outcome in
+                    if case .denied(let status) = outcome { callback(.redirect(status: status)) }
+                }
+            }
+            return
+        }
+
         PartnerLibrary.clearBankSessionCookies()
         _ = try await login(token: token)
         DispatchQueue.main.async {
@@ -331,8 +358,20 @@ public class PartnerLibrary {
     /// (Face ID, Touch ID or the phone passcode). The SDK holds no PIN of its own.
     func bindDevice(on viewController: UIViewController, bank: String, partner: String, completion: @escaping (DeviceBindingOutcome) -> Void) {
         Task {
+            // Whether binding applies must be known before the journey opens. If the
+            // call fails, the customer can try again; the journey does not open
+            // without the answer.
+            let toBindDevice: Bool
             do {
-                let toBindDevice = try await self.checkDeviceBinding(bank: bank)
+                toBindDevice = try await self.checkDeviceBinding(bank: bank)
+            } catch {
+                sdkLog("Device binding check failed: \(error)")
+                await MainActor.run {
+                    self.presentBindingCheckFailed(on: viewController, bank: bank, partner: partner, completion: completion)
+                }
+                return
+            }
+            do {
                 if (toBindDevice) {
                     let isBound = !(SharedPreferenceManager.shared.getValue(forKey: "device_binding_id") ?? "").isEmpty
                     if (isBound) {
@@ -397,6 +436,24 @@ public class PartnerLibrary {
         }
     }
 
+    /// The binding check could not be completed: offer another try. "Try again" runs
+    /// `bindDevice` from the start; "Cancel" reports the refusal.
+    private func presentBindingCheckFailed(on viewController: UIViewController, bank: String, partner: String, completion: @escaping (DeviceBindingOutcome) -> Void) {
+        presentBindingScreen(on: viewController, completion: { outcome in
+            if outcome == .proceed {
+                self.bindDevice(on: viewController, bank: bank, partner: partner, completion: completion)
+            } else {
+                completion(outcome)
+            }
+        }) { finish in
+            AnyView(DeviceRetryView(
+                title: "We could not verify this device",
+                message: "Check your internet connection and try again.",
+                onRetry: { finish(.proceed) },
+                onCancel: { finish(.denied(status: DeviceOwnerGate.statusBindingCheckFailed)) }))
+        }
+    }
+
     /// Tells the customer that this phone or app was refused, then reports it.
     func presentEnrolmentRefusal(on viewController: UIViewController, code: String, message: String, completion: @escaping (DeviceBindingOutcome) -> Void) {
         presentBindingScreen(on: viewController, completion: completion) { finish in
@@ -444,21 +501,6 @@ class ViewTransitionCoordinator {
         presentLoaderView()
 
         Task { @MainActor in
-            // With request signing on, a phone that is not enrolled yet is enrolled
-            // here, so the refusal below does not depend on the partner app having
-            // called prepareDevice. Any failure other than a final refusal is soft.
-            if DeviceSigning.shared.isEnabled {
-                _ = await self.library.prepareDevice(module: module)
-            }
-            // The server refused to enrol this phone or app for good: say so and stop.
-            if let refusal = DeviceSigning.shared.enrolmentRefusal() {
-                self.library.presentEnrolmentRefusal(on: self.viewController, code: refusal.code, message: refusal.message) { outcome in
-                    self.dismissLoaderView()
-                    if case .denied(let status) = outcome { completion(.redirect(status: status)) }
-                }
-                return
-            }
-
             // The bank journey opens only after the device check has been passed
             // (where device binding applies).
             let outcome = await self.bindDevice(module: module)

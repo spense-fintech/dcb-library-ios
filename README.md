@@ -55,6 +55,34 @@ try await library.open(on: viewController, token: token, module: "/banking/{bank
 - Earlier versions matched an entry anywhere in the address. If you listed a fragment
   that is not a host name (for example a word or a path), replace it with the host.
 
+## Certificate pinning (optional, off by default)
+
+With pinning on, the library connects to your configured host only when the server's
+certificate chain carries a public key you listed. It covers the library's own calls and
+the pages inside the WebView. Other hosts are not pinned.
+
+```swift
+PartnerLibrarySingleton.shared.initialize(
+    withHostName: "https://{application_hostname}",
+    whitelistedUrls: ["api.razorpay.com"],
+    certificatePins: ["{pin of the issuing authority's key}", "{backup pin}"],
+    certificatePinningMode: .reportOnly
+)
+
+PartnerLibrarySingleton.shared.instance.onCertificatePinMismatch = { host in
+    // log to your monitoring
+}
+```
+
+- **We give you the pins** for each environment. A pin is the base64 SHA-256 of a
+  certificate's public key (SubjectPublicKeyInfo). Always pass at least two: the issuing
+  authority's key and a backup, so a certificate renewal does not lock customers out.
+- `.reportOnly` connects as usual and calls `onCertificatePinMismatch`. `.enforce`
+  refuses the connection as well. Start with `.reportOnly`; move to `.enforce` when we
+  confirm, and keep the mode in your own remote configuration so you can switch it back
+  without a release.
+- With no valid pin the mode is treated as `.off`.
+
 ## Device binding and request signing (optional, off by default)
 
 This ties a session to the phone it was opened on and protects each sensitive call
@@ -151,6 +179,7 @@ try await library.open(on: viewController, token: token, module: module, callbac
   customer that text on its own screen and your callback receives
   `.redirect(status:)` with the `ATTEST_*` code. Every other enrolment failure stays
   soft: the journey opens unsigned. This applies only with `requestSigningEnabled: true`.
+  The check runs before the login token is used.
 - With `requestSigningEnabled: true`, `open` enrols the device by itself when it is not
   enrolled yet, so the refusal does not depend on your `prepareDevice` call. Still call
   `prepareDevice` first: your server needs the device key id for the token call, and
@@ -169,6 +198,8 @@ try await library.open(on: viewController, token: token, module: module, callbac
 - iOS 14 or later, on a real iPhone or iPad. App Attest does not work in the Simulator;
   there `prepareDevice` returns `nil` and the library works unsigned.
 - A reinstall or a new phone creates a new key and enrols again.
+- If our server stops accepting a device key, the library forgets it and the next `open`
+  enrols a new one.
 - Apple's servers must be reachable at enrolment.
 
 ## Device binding: the MPIN is gone
@@ -194,6 +225,7 @@ phone. From this version the library has **no MPIN**:
   | `DEVICE_AUTH_UNAVAILABLE` | The phone has no passcode, or Face ID cannot be used (see below) |
   | `DEVICE_SESSION_FAILED` | The check passed but our server did not accept the device |
   | `DEVICE_BINDING_CANCELLED` | The customer left the device verification screens |
+  | `DEVICE_BINDING_CHECK_FAILED` | The library could not find out whether binding applies (for example no network) and the customer chose not to try again |
 
 **Your `Info.plist` must contain `NSFaceIDUsageDescription`** if you use device binding.
 iOS ends an app that uses Face ID without it, so on a Face ID phone the library reports

@@ -79,6 +79,7 @@ enum DeviceOwnerGate {
     static let statusAuthUnavailable = "DEVICE_AUTH_UNAVAILABLE"
     static let statusSessionFailed = "DEVICE_SESSION_FAILED"
     static let statusBindingCancelled = "DEVICE_BINDING_CANCELLED"
+    static let statusBindingCheckFailed = "DEVICE_BINDING_CHECK_FAILED"
 
     static let reason = "Confirm it's you to open your bank account"
 

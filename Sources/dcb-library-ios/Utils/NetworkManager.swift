@@ -14,11 +14,8 @@ public class NetworkManager {
     
     private init() {}
     
-    private lazy var session: URLSession = {
-        let configuration = URLSessionConfiguration.default
-        configuration.httpCookieStorage = HTTPCookieStorage.shared
-        return URLSession(configuration: configuration)
-    }()
+    // Shared with every other native call, so certificate pinning covers them all.
+    private var session: URLSession { PinnedSession.shared.session }
     
     public func makeRequest(url: URL, method: String, headers: [String: String]? = nil, jsonPayload: [String: Any]? = nil) async throws -> [String: Any] {
         let encrypted = true

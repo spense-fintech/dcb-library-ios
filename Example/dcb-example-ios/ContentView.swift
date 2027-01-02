@@ -128,21 +128,28 @@ struct ContentView: View {
 
         Task {
             do {
-                // FOR INTERNAL TESTING ONLY. This example signs the login token inside the
-                // app so it can run without a server. A real app must never hold the
-                // client secret: its own server creates and signs the token, and the app
-                // only receives it.
-                let token = JWTHelper.generateToken(prospectId: prospectId.trimmingCharacters(in: .whitespaces))
-
                 let library = PartnerLibrarySingleton.shared.instance
 
                 // With request signing on, this enrols the device and returns its device
-                // key id (nil when signing is off or the device cannot enrol). A real app
+                // key id (nil when signing is off or the device cannot enrol). The app
                 // sends it to its own server with the request for a login token, and the
                 // server passes it to the token API as `device_key_id`.
                 let deviceKeyId = await library.prepareDevice(module: EnvManager.module)
                 if deviceKeyId == nil, let reason = library.deviceEnrolmentError() {
                     print("Device not enrolled: \(reason)")
+                }
+
+                let prospect = prospectId.trimmingCharacters(in: .whitespaces)
+                let token: String
+                if let tokenUrl = TokenService.configuredUrl {
+                    // The right way: the partner's server creates and signs the token.
+                    // Set DCB_TOKEN_URL in the scheme's environment variables.
+                    token = try await TokenService.fetchToken(from: tokenUrl, prospectId: prospect,
+                                                              module: EnvManager.module, deviceKeyId: deviceKeyId)
+                } else {
+                    // FOR INTERNAL TESTING ONLY, when no token server is configured. A
+                    // real app must never hold the client secret.
+                    token = JWTHelper.generateToken(prospectId: prospect)
                 }
 
                 try await library.open(

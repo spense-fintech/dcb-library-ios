@@ -243,6 +243,11 @@ extension WebViewController {
     
     // For iOS 14 and below
     public func webView(_ webView: WKWebView, didReceiveAuthenticationChallenge challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        // Certificate pinning for the configured host, when it is on.
+        if let (disposition, credential) = CertificatePinning.shared.disposition(for: challenge) {
+            completionHandler(disposition, credential)
+            return
+        }
         if #available(iOS 15.0, *) {
             completionHandler(.performDefaultHandling, nil)
             return
@@ -392,7 +397,7 @@ extension WebViewController {
     }
     private func handleFileDownload(url: URL, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         
-        let session = URLSession.shared
+        let session = PinnedSession.shared.session
         let completionHandler: @Sendable (URL?, URLResponse?, Error?) -> Void = { (tempLocalUrl, response, error) in
             if let tempLocalUrl = tempLocalUrl, error == nil {
                 // Generate a unique file name in the cache directory
