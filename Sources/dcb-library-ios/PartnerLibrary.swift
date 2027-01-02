@@ -50,7 +50,6 @@ public class PartnerLibrary {
         // Must run before the WebView is created: the WebView registers the signer
         // channel only when signing is on.
         DeviceSigning.shared.configure(enabled: requestSigningEnabled, hostName: hostName)
-        PartnerLibrary.removeStoredMPIN()
         //
         Task {
             await preloadWebView()
@@ -111,8 +110,34 @@ public class PartnerLibrary {
         signing.deviceEnrolmentError().flatMap(DeviceEnrolment.customerMessage(for:))
     }
 
-    /// Earlier versions kept a 4-digit MPIN, its age and its lock-out time in
-    /// UserDefaults. The SDK no longer has an MPIN; this deletes what was stored.
+    // MARK: - MPIN switch
+
+    /// CBP's per-partner switch for the 4-digit MPIN. It is off unless CBP answers
+    /// `true`: no row, no answer or any other value leaves the customer with the
+    /// phone's own check.
+    static let mpinSwitch = "toggle:sdk.device_binding.mpin"
+
+    /// Read after login, so CBP answers for the signed-in partner.
+    func isMPINSwitchedOn() async -> Bool {
+        guard let url = URL(string: ServiceNames.FRONTEND_CONFIG),
+              let config = try? await send(url, "GET", nil) else { return false }
+        return config[Self.mpinSwitch] as? Bool == true
+    }
+
+    /// What a customer has to do where device binding applies.
+    enum UnlockStep: Equatable {
+        case bindDevice, ownerCheck, enterMPIN
+    }
+
+    /// A phone that is bound but has no MPIN, where one is required, binds again: the
+    /// SMS proves the customer before a new MPIN can be set.
+    static func unlockStep(isBound: Bool, usesMPIN: Bool, hasMPIN: Bool) -> UnlockStep {
+        guard isBound, hasMPIN || !usesMPIN else { return .bindDevice }
+        return usesMPIN ? .enterMPIN : .ownerCheck
+    }
+
+    /// Forgets the stored MPIN, its age and its lock-out time, when the customer asks
+    /// to change it. Nothing else removes them, whether the switch is on or off.
     static func removeStoredMPIN() {
         for key in ["MPIN", "MPIN_TIME", "MPIN_DISABLED_TIME"] {
             SharedPreferenceManager.shared.removeValue(forKey: key)
@@ -404,8 +429,14 @@ public class PartnerLibrary {
             }
             do {
                 if (toBindDevice) {
-                    let isBound = !(SharedPreferenceManager.shared.getValue(forKey: "device_binding_id") ?? "").isEmpty
-                    if (isBound) {
+                    let stored = SharedPreferenceManager.shared
+                    let usesMPIN = await self.isMPINSwitchedOn()
+                    let step = PartnerLibrary.unlockStep(
+                        isBound: !(stored.getValue(forKey: "device_binding_id") ?? "").isEmpty,
+                        usesMPIN: usesMPIN,
+                        hasMPIN: !(stored.getValue(forKey: "MPIN") ?? "").isEmpty)
+                    switch step {
+                    case .ownerCheck:
                         let outcome = await DeviceOwnerGate.unlock(partner: partner)
                         if case .denied(let status) = outcome {
                             // Tell the customer why, and let them try again, before
@@ -416,9 +447,13 @@ public class PartnerLibrary {
                         } else {
                             completion(outcome)
                         }
-                    } else {
+                    case .enterMPIN:
                         await MainActor.run {
-                            self.presentDeviceBinding(on: viewController, bank: bank, partner: partner, completion: completion)
+                            self.presentMPINEntry(on: viewController, bank: bank, partner: partner, completion: completion)
+                        }
+                    case .bindDevice:
+                        await MainActor.run {
+                            self.presentDeviceBinding(on: viewController, bank: bank, partner: partner, usesMPIN: usesMPIN, completion: completion)
                         }
                     }
                 } else {
@@ -444,14 +479,36 @@ public class PartnerLibrary {
         return response["code"] as? String != "DEVICE_BINDED_SESSION_FAILURE"
     }
 
-    private func presentDeviceBinding(on viewController: UIViewController, bank: String, partner: String, completion: @escaping (DeviceBindingOutcome) -> Void) {
+    private func presentDeviceBinding(on viewController: UIViewController, bank: String, partner: String, usesMPIN: Bool, completion: @escaping (DeviceBindingOutcome) -> Void) {
         presentBindingScreen(on: viewController, completion: completion) { finish in
-            let viewModel = DeviceBindingViewModel(bank: bank, partner: partner, onSuccess: {
+            let viewModel = DeviceBindingViewModel(bank: bank, partner: partner, usesMPIN: usesMPIN, onSuccess: {
                 finish(.proceed)
             }, onCancel: {
                 finish(.denied(status: DeviceOwnerGate.statusBindingCancelled))
             })
             return AnyView(DeviceBindingWaitingView(viewModel: viewModel))
+        }
+    }
+
+    /// The MPIN screen for a phone that is bound and has one. "Change Mpin" forgets
+    /// it and runs `bindDevice` again, which binds the phone and sets a new one.
+    private func presentMPINEntry(on viewController: UIViewController, bank: String, partner: String, completion: @escaping (DeviceBindingOutcome) -> Void) {
+        var isChanging = false
+        presentBindingScreen(on: viewController, completion: { outcome in
+            if isChanging {
+                self.bindDevice(on: viewController, bank: bank, partner: partner, completion: completion)
+            } else {
+                completion(outcome)
+            }
+        }) { finish in
+            AnyView(MPINSetupViewWrapper(isMPINSet: true, partner: partner, onSuccess: {
+                finish(.proceed)
+            }, onReset: {
+                isChanging = true
+                finish(.proceed)
+            }, onCancel: { lastStatus in
+                finish(.denied(status: lastStatus ?? DeviceOwnerGate.statusAuthFailed))
+            }))
         }
     }
 

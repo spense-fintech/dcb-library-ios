@@ -45,12 +45,15 @@ class DeviceBindingViewModel: ObservableObject {
     var partner: String
     var onSuccess: () -> Void
     var onCancel: () -> Void
+    /// The partner has the MPIN switched on: binding ends by setting one.
+    let usesMPIN: Bool
     
     private var deviceAuthCodeCancellable: AnyCancellable?
     
-    init(bank: String, partner: String, onSuccess: @escaping () -> Void, onCancel: @escaping () -> Void) {
+    init(bank: String, partner: String, usesMPIN: Bool, onSuccess: @escaping () -> Void, onCancel: @escaping () -> Void) {
         self.bank = bank
         self.partner = partner
+        self.usesMPIN = usesMPIN
         self.onSuccess = onSuccess
         self.onCancel = onCancel
 
@@ -91,7 +94,7 @@ class DeviceBindingViewModel: ObservableObject {
                 SharedPreferenceManager.shared.setValue(deviceBindingId, forKey: "device_binding_id")
                 SharedPreferenceManager.shared.setValue("\(deviceId)", forKey: "device_id")
                 DispatchQueue.main.async {
-                    self.currentScreen = .deviceauth // Confirm with the phone's own check
+                    self.currentScreen = self.usesMPIN ? .mpinsetup : .deviceauth // Set an MPIN, or the phone's own check
                 }
             } else if response["status"] as? String == "FAILURE" {
                 timer?.invalidate()

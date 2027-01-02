@@ -21,6 +21,9 @@ struct DeviceBindingWaitingView: View {
                 FailureView(currentScreen: $viewModel.currentScreen)
             case .deviceauth:
                 DeviceOwnerCheckView(partner: viewModel.partner, onSuccess: viewModel.onSuccess, onCancel: { _ in viewModel.onCancel() })
+            case .mpinsetup:
+                // "Change Mpin" is not offered while an MPIN is being set.
+                MPINSetupViewWrapper(isMPINSet: false, partner: viewModel.partner, onSuccess: viewModel.onSuccess, onReset: viewModel.onCancel, onCancel: { _ in viewModel.onCancel() })
             }
             
             if viewModel.isLoading {
@@ -34,7 +37,7 @@ struct DeviceBindingWaitingView: View {
     }
     
     enum Screen {
-        case waiting, failure, deviceauth
+        case waiting, failure, deviceauth, mpinsetup
     }
 }
 

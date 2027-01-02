@@ -202,18 +202,20 @@ try await library.open(on: viewController, token: token, module: module, callbac
   enrols a new one.
 - Apple's servers must be reachable at enrolment.
 
-## Device binding: the MPIN is gone
+## Device binding: how the customer unlocks
 
-Earlier versions asked the customer to set a 4-digit MPIN, which the library kept on the
-phone. From this version the library has **no MPIN**:
+Where device binding applies (`deviceBindingEnabled: true` and the customer has finished
+onboarding), the library asks the phone to check its owner: Face ID, Touch ID or the phone
+passcode. The library sees, stores and sends no PIN, and the lock-out after wrong attempts
+is the phone's own.
 
-- Where device binding applies (`deviceBindingEnabled: true` and the customer has
-  finished onboarding), the library asks the phone to check its owner: Face ID, Touch ID
-  or the phone passcode. The library never sees, stores or sends a PIN, and the lock-out
-  after wrong attempts is the phone's own.
-- An MPIN stored by an earlier version is deleted the first time this version starts.
-  Customers are asked for Face ID, Touch ID or their passcode instead; there is nothing
-  for them to migrate.
+The 4-digit MPIN of earlier versions is still in the library, **switched off**. The switch
+is a setting on our server, per partner; nothing in your app changes. Ask us if you want
+it. With it on, the customer sets an MPIN at the end of device binding and enters it at
+each visit, in place of the phone's check. The MPIN is kept and checked on the phone, in
+the app's preferences, not in the keychain. A stored MPIN stays on the phone while the
+switch is off.
+
 - The journey opens only after the check is passed. If the check is refused, the library
   shows the customer why (for example "Set a passcode on this phone in Settings, then
   try again.") with a button to try again. Only when the customer gives up does your
