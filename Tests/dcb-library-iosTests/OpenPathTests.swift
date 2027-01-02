@@ -53,6 +53,7 @@ final class OpenPathTests: XCTestCase {
     private var loginError: Error?
     private var loginAnswer: [String: Any]?
     private var statuses = [String]()
+    private var loginBody: [String: Any]?
 
     override func setUp() {
         super.setUp()
@@ -63,6 +64,7 @@ final class OpenPathTests: XCTestCase {
         loginError = nil
         loginAnswer = nil
         statuses = []
+        loginBody = nil
         deleteTestCookies()
     }
 
@@ -86,6 +88,7 @@ final class OpenPathTests: XCTestCase {
                 if let error = self.enrolError { throw error }
                 return self.enrolAnswer ?? ["status": "enrolled", "key_id": body?["key_id"] as? String ?? ""]
             default:
+                self.loginBody = body
                 if let error = self.loginError { throw error }
                 return self.loginAnswer ?? ["code": "USER_LOGIN_SUCCESS"]
             }
@@ -165,6 +168,25 @@ final class OpenPathTests: XCTestCase {
             XCTAssertEqual(journal.all, ["loader shown", login, "loader hidden"], "\(answer)")
             XCTAssertEqual(statuses, ["USER_LOGIN_FAILED"], "\(answer)")
         }
+    }
+
+    // MARK: - Jailbreak report
+
+    func testTheLoginCallCarriesWhatTheJailbreakCheckFound() async throws {
+        for signals: [String] in [[], ["files", "libraries"]] {
+            let library = library(signingOn: false)
+            library.jailbreakSignals = { signals }
+            try await open(library)
+            XCTAssertEqual(loginBody?["jailbreak_signals"] as? [String], signals)
+            XCTAssertEqual(loginBody?["token"] as? String, "token")
+            XCTAssertEqual(journal.all.last, "journey \(module)", "reporting does not block")
+        }
+    }
+
+    func testNothingIsSaidWhereNothingWasChecked() async throws {
+        // The Simulator, where these tests run, is not checked.
+        try await open(library(signingOn: false))
+        XCTAssertEqual(loginBody.map { Set($0.keys) }, ["token"])
     }
 
     // MARK: - The previous customer's session

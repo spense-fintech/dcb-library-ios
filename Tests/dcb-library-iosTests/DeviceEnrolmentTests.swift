@@ -124,6 +124,14 @@ final class DeviceEnrolmentTests: XCTestCase {
         XCTAssertEqual(record, DeviceKeyRecord(origin: "https://bank.example", appAttestKeyId: appleKeyId, keyId: body["key_id"] as! String))
     }
 
+    func testEnrolmentCarriesWhatTheJailbreakCheckFound() async throws {
+        let server = FakeEnrolmentServer()
+        var enrolment = enrolment(FakeAppAttestService(), server)
+        enrolment.jailbreakSignals = ["files"]
+        guard case .success = await enrolment.run() else { return XCTFail("the report does not block") }
+        XCTAssertEqual(server.enrolBodies[0]["jailbreak_signals"] as? [String], ["files"])
+    }
+
     func testUnsupportedDeviceMakesNoCalls() async {
         let service = FakeAppAttestService()
         service.isSupported = false
