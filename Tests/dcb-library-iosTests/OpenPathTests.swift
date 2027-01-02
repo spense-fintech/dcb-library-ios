@@ -51,6 +51,7 @@ final class OpenPathTests: XCTestCase {
     private var enrolAnswer: [String: Any]?
     private var enrolError: Error?
     private var loginError: Error?
+    private var loginAnswer: [String: Any]?
     private var statuses = [String]()
 
     override func setUp() {
@@ -60,6 +61,7 @@ final class OpenPathTests: XCTestCase {
         enrolAnswer = nil
         enrolError = nil
         loginError = nil
+        loginAnswer = nil
         statuses = []
         deleteTestCookies()
     }
@@ -85,7 +87,7 @@ final class OpenPathTests: XCTestCase {
                 return self.enrolAnswer ?? ["status": "enrolled", "key_id": body?["key_id"] as? String ?? ""]
             default:
                 if let error = self.loginError { throw error }
-                return ["code": "USER_LOGIN_SUCCESS"]
+                return self.loginAnswer ?? ["code": "USER_LOGIN_SUCCESS"]
             }
         }
         let journal = self.journal
@@ -145,6 +147,24 @@ final class OpenPathTests: XCTestCase {
             XCTAssertEqual((error as? URLError)?.code, .notConnectedToInternet)
         }
         XCTAssertEqual(journal.all, ["loader shown", login, "loader hidden"])
+    }
+
+    func testARefusedLoginReportsTheServersCodeAndOpensNothing() async throws {
+        loginAnswer = ["type": "error", "code": "USER_TOKEN_UNAUTHORIZED", "message": "Unauthorized"]
+        try await open(library(signingOn: false))
+        XCTAssertEqual(journal.all, ["loader shown", login, "loader hidden"])
+        XCTAssertEqual(statuses, ["USER_TOKEN_UNAUTHORIZED"])
+    }
+
+    func testAnAnswerThatDoesNotSayItWorkedOpensNothing() async throws {
+        for answer: [String: Any] in [[:], ["message": "server error"], ["code": ""], ["code": 500]] {
+            journal = Journal()
+            statuses = []
+            loginAnswer = answer
+            try await open(library(signingOn: false))
+            XCTAssertEqual(journal.all, ["loader shown", login, "loader hidden"], "\(answer)")
+            XCTAssertEqual(statuses, ["USER_LOGIN_FAILED"], "\(answer)")
+        }
     }
 
     // MARK: - The previous customer's session

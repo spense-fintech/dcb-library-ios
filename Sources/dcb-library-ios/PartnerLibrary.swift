@@ -174,6 +174,11 @@ public class PartnerLibrary {
         return try await NetworkManager.shared.makeRequest(url: URL(string: ServiceNames.LOGGED_IN)!, method: "GET")
     }
     
+    /// The server's code for a login that worked.
+    private static let loginSucceeded = "USER_LOGIN_SUCCESS"
+    /// For the partner app when a refused login carries no code.
+    static let statusLoginFailed = "USER_LOGIN_FAILED"
+
     private func login(token: String) async throws -> [String: Any] {
         return try await send(URL(string: ServiceNames.LOGIN)!, "POST", ["token": token])
     }
@@ -255,7 +260,7 @@ public class PartnerLibrary {
         var loginResponse = try await login(token: token)
 
         let loginCode = loginResponse["code"] as? String
-        guard loginCode == "USER_LOGIN_SUCCESS" else {
+        guard loginCode == Self.loginSucceeded else {
             // Not a successful login → return login response as-is
             return loginResponse
         }
@@ -334,20 +339,28 @@ public class PartnerLibrary {
         let screens = await makeScreens(viewController, self)
         await screens.showLoader()
 
-        let refusal: (code: String, message: String)?
+        let entry: Entry
         do {
-            refusal = try await enrolThenLogin(token: token, module: module)
+            entry = try await enrolThenLogin(token: token, module: module)
         } catch {
             await screens.hideLoader()
             throw error
         }
 
-        // The server refused to enrol this phone or app for good: say so and stop.
-        if let refusal = refusal {
+        switch entry {
+        case .signedIn:
+            break
+        case .deviceRefused(let code, let message):
+            // The server refused to enrol this phone or app for good: say so and stop.
             await screens.hideLoader()
-            await screens.showRefusal(code: refusal.code, message: refusal.message) { outcome in
+            await screens.showRefusal(code: code, message: message) { outcome in
                 if case .denied(let status) = outcome { callback(.redirect(status: status)) }
             }
+            return
+        case .loginRefused(let status):
+            // No session, so no journey. The partner app can get a new token and try again.
+            await screens.hideLoader()
+            await MainActor.run { callback(.redirect(status: status)) }
             return
         }
 
@@ -364,9 +377,17 @@ public class PartnerLibrary {
         //        }
     }
     
-    /// Enrols if needed, then logs in. Returns the refusal, with the login token
-    /// unused, when the server will not enrol this phone or app.
-    private func enrolThenLogin(token: String, module: String) async throws -> (code: String, message: String)? {
+    /// How far `open` got before the journey.
+    private enum Entry {
+        case signedIn
+        /// The server will not enrol this phone or app. The login token is unused.
+        case deviceRefused(code: String, message: String)
+        /// The server did not sign the customer in; `status` is its code.
+        case loginRefused(status: String)
+    }
+
+    /// Enrols if needed, then logs in.
+    private func enrolThenLogin(token: String, module: String) async throws -> Entry {
         // With request signing on, a phone that is not enrolled yet is enrolled here,
         // before the login token is used, so the refusal does not depend on the partner
         // app having called prepareDevice. Any failure other than a final refusal is
@@ -375,10 +396,12 @@ public class PartnerLibrary {
             _ = await prepareDevice(module: module)
         }
         if let refusal = signing.enrolmentRefusal() {
-            return refusal
+            return .deviceRefused(code: refusal.code, message: refusal.message)
         }
-        _ = try await login(token: token)
-        return nil
+        let answer = try await login(token: token)
+        let code = answer["code"] as? String ?? ""
+        if code == Self.loginSucceeded { return .signedIn }
+        return .loginRefused(status: code.isEmpty ? Self.statusLoginFailed : code)
     }
 
     private func findTopMostViewController() -> UIViewController {
