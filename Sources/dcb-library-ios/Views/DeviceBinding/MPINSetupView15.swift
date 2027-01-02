@@ -20,10 +20,10 @@ struct MPINSetupView15: View {
     @State private var alertTitle = ""
     @State private var resetPinFlow = false
     @State private var isPinDisabled = false
-    @State private var wrongPinCount = 0
+    /// Server time less this phone's time, once the server has answered.
+    @State private var clockOffset: Double = 0
     @State private var isLoading = false
     @State private var lastStatus: String? = nil
-    private let maxWrongAttempts = 3
     private let context = LAContext()
     
     var partner: String
@@ -203,18 +203,15 @@ struct MPINSetupView15: View {
         do {
             let response = try await NetworkManager.shared.makeRequest(url: URL(string: ServiceNames.TIME)!, method: "GET")
             guard let serverTime = response["time"] as? NSNumber else { return }
-            let mpinTime = Int(Double(SharedPreferenceManager.shared.getValue(forKey: "MPIN_TIME") ?? String(describing: serverTime)) ?? Double(truncating: serverTime))
-            if (abs(Int(truncating: serverTime) - mpinTime) >= 7776000000) {
+            let now = serverTime.doubleValue
+            clockOffset = now - MPINStore.milliseconds()
+            // Neither applies while a new MPIN is being set.
+            guard isMPINSet, let record = MPINStore.shared.record() else { return }
+            // Changed after 90 days.
+            if abs(now - record.setAt) >= 7_776_000_000 {
                 resetPinFlow = true
             }
-            
-            let mpinDisabledTime = Int(Double(SharedPreferenceManager.shared.getValue(forKey: "MPIN_DISABLED_TIME") ?? String(describing: (Int(truncating: serverTime)*10))) ?? Double(Int(truncating: serverTime)*10))
-            if (abs(Int(truncating: serverTime) - mpinDisabledTime) < 1800000) {
-                isPinDisabled = true
-            } else {
-                isPinDisabled = false
-                SharedPreferenceManager.shared.setValue("", forKey: "MPIN_DISABLED_TIME")
-            }
+            isPinDisabled = MPINStore.shared.isLocked(at: now)
         } catch {
             sdkLog("MPIN screen: \(error)")
         }
@@ -245,7 +242,7 @@ struct MPINSetupView15: View {
                     Task {
                         await setupDeviceSession()
                     }
-                    wrongPinCount = 0
+                    MPINStore.shared.clearWrongTries()
                 } else {
                     self.alertMessage = "There was a problem authenticating you."
                     presentAlert(withTitle: "Authentication Error", withMessage: "There was a problem authenticating you.")
@@ -262,16 +259,13 @@ struct MPINSetupView15: View {
             return
         }
         if resetPinFlow {
-            let savedPin = SharedPreferenceManager.shared.getValue(forKey: "MPIN") ?? ""
             if otpEntered == 0 {
-                if (enteredPin == savedPin) {
+                checkMPIN(enteredPin, title: "Incorrect MPIN") {
                     otpEntered += 1
                     resetPinFields()
-                } else {
-                    presentAlert(withTitle: "Incorrect MPIN", withMessage: "Please check the MPIN you entered")
                 }
             } else if otpEntered == 1 {
-                if enteredPin == savedPin {
+                if MPINStore.shared.matches(enteredPin) {
                     presentAlert(withTitle: "Same MPIN", withMessage: "New MPIN can't be same as the old pin")
                 } else {
                     mPIN = enteredPin
@@ -321,34 +315,38 @@ struct MPINSetupView15: View {
     }
     
     private func verifyPin(_ enteredPin: String) {
-        let savedPin = SharedPreferenceManager.shared.getValue(forKey: "MPIN") ?? ""
-        if enteredPin == savedPin {
-            //                    onSuccess()
+        checkMPIN(enteredPin, title: "Incorrect PIN") {
             Task {
                 await setupDeviceSession()
             }
-            wrongPinCount = 0
-        } else {
-            resetPinFields()
-            wrongPinCount += 1
-            if wrongPinCount >= maxWrongAttempts {
-                isPinDisabled = true
-                SharedPreferenceManager.shared.setValue(String((Date().timeIntervalSince1970)*1000), forKey: "MPIN_DISABLED_TIME")
-            } else {
-                presentAlert(withTitle: "Incorrect PIN", withMessage: "Please check the MPIN you entered")
-            }
         }
     }
-    
+
+    private func checkMPIN(_ enteredPin: String, title: String, onCorrect: () -> Void) {
+        switch MPINStore.shared.check(enteredPin, at: MPINStore.milliseconds() + clockOffset) {
+        case .correct:
+            onCorrect()
+        case .wrong:
+            resetPinFields()
+            presentAlert(withTitle: title, withMessage: "Please check the MPIN you entered")
+        case .locked:
+            resetPinFields()
+            isPinDisabled = true
+        }
+    }
+
     private func handleConfirmedMPIN(_ mPIN: String) {
-        SharedPreferenceManager.shared.setValue(mPIN, forKey: "MPIN")
-        SharedPreferenceManager.shared.setValue(String((Date().timeIntervalSince1970)*1000), forKey: "MPIN_TIME")
-        //                    onSuccess()
+        guard MPINStore.shared.save(mPIN) else {
+            otpEntered = resetPinFlow ? 1 : 0
+            resetPinFields()
+            presentAlert(withTitle: "Could not continue", withMessage: "We could not save your MPIN. Please try again.")
+            return
+        }
         Task {
             await setupDeviceSession()
         }
     }
-    
+
     private func presentAlert(withTitle title: String, withMessage message: String) {
         showAlert = true
         alertTitle = title

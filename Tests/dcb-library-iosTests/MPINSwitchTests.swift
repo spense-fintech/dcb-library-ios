@@ -3,7 +3,7 @@ import XCTest
 
 final class MPINSwitchTests: XCTestCase {
 
-    private let mpinKeys = ["MPIN", "MPIN_TIME", "MPIN_DISABLED_TIME"]
+    private let mpinKeys = MPINStore.preferenceKeys
 
     private func library() -> PartnerLibrary {
         PartnerLibrary(hostName: "https://bank.example", deviceBindingEnabled: true, whitelistedUrls: [], navigationBarDisabled: true)
@@ -62,14 +62,18 @@ final class MPINSwitchTests: XCTestCase {
     }
 
     /// The switch is read only after login, so starting the library must not throw
-    /// away the MPIN a partner with the switch on needs.
-    func testStartingTheLibraryKeepsAStoredMPIN() {
+    /// away the MPIN a partner with the switch on needs; it moves it to the keychain.
+    func testStartingTheLibraryMovesAStoredMPINOutOfThePreferences() {
         let defaults = UserDefaults.standard
-        defer { mpinKeys.forEach { defaults.removeObject(forKey: $0) } }
-        mpinKeys.forEach { defaults.set("1234", forKey: $0) }
-        _ = library()
-        for key in mpinKeys {
-            XCTAssertEqual(defaults.string(forKey: key), "1234", key)
+        let original = MPINStore.shared
+        MPINStore.shared = MPINStore(storage: MemoryMPINStorage())
+        defer {
+            MPINStore.shared = original
+            mpinKeys.forEach { defaults.removeObject(forKey: $0) }
         }
+        defaults.set("1234", forKey: "MPIN")
+        _ = library()
+        XCTAssertTrue(MPINStore.shared.matches("1234"))
+        XCTAssertNil(defaults.string(forKey: "MPIN"))
     }
 }

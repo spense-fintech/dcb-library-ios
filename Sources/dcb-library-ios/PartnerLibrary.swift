@@ -45,6 +45,8 @@ public class PartnerLibrary {
         EnvManager.whitelistedUrls = whitelistedUrls
         EnvManager.navigationBarDisabled = navigationBarDisabled
         EnvManager.requestSigningEnabled = requestSigningEnabled
+        // An MPIN of an earlier version leaves the preferences, whether or not it is used.
+        MPINStore.shared.moveFromPreferences()
         // Before any network call or WebView load.
         CertificatePinning.shared.configure(mode: certificatePinningMode, pins: certificatePins, hostName: hostName)
         // Must run before the WebView is created: the WebView registers the signer
@@ -139,9 +141,7 @@ public class PartnerLibrary {
     /// Forgets the stored MPIN, its age and its lock-out time, when the customer asks
     /// to change it. Nothing else removes them, whether the switch is on or off.
     static func removeStoredMPIN() {
-        for key in ["MPIN", "MPIN_TIME", "MPIN_DISABLED_TIME"] {
-            SharedPreferenceManager.shared.removeValue(forKey: key)
-        }
+        MPINStore.shared.remove()
     }
     
     private func preloadWebView() async {
@@ -431,10 +431,12 @@ public class PartnerLibrary {
                 if (toBindDevice) {
                     let stored = SharedPreferenceManager.shared
                     let usesMPIN = await self.isMPINSwitchedOn()
+                    // In case the move at start did not work.
+                    MPINStore.shared.moveFromPreferences()
                     let step = PartnerLibrary.unlockStep(
                         isBound: !(stored.getValue(forKey: "device_binding_id") ?? "").isEmpty,
                         usesMPIN: usesMPIN,
-                        hasMPIN: !(stored.getValue(forKey: "MPIN") ?? "").isEmpty)
+                        hasMPIN: MPINStore.shared.record() != nil)
                     switch step {
                     case .ownerCheck:
                         let outcome = await DeviceOwnerGate.unlock(partner: partner)

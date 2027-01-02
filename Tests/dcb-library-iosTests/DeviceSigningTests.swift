@@ -121,6 +121,8 @@ final class DeviceSigningTests: XCTestCase {
         XCTAssertEqual(code, "ATTEST_INTEGRITY_FAILED")
         code = await refusal(answer: ["code": "ATTEST_KEY_NOT_HARDWARE"])
         XCTAssertEqual(code, "ATTEST_KEY_NOT_HARDWARE")
+        code = await refusal(answer: ["code": "ATTEST_KEY_REVOKED"])
+        XCTAssertEqual(code, "ATTEST_KEY_REVOKED")
         // A reason that can pass later, a successful enrolment and signing off: no block.
         code = await refusal(answer: ["message": "server error"])
         XCTAssertNil(code)

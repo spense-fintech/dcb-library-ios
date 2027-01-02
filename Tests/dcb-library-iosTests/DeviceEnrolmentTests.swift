@@ -81,8 +81,13 @@ final class DeviceEnrolmentTests: XCTestCase {
         XCTAssertEqual(waits.values, [10, 20])
     }
 
+    func testARevokedKeyHasTheAgreedText() {
+        XCTAssertEqual(DeviceEnrolment.customerMessage(for: "ATTEST_KEY_REVOKED"),
+                       "This phone can no longer be used for this service. Please contact your bank for help.")
+    }
+
     func testCustomerMessageOnlyForFinalRefusals() {
-        for code in ["ATTEST_INTEGRITY_FAILED", "ATTEST_KEY_NOT_HARDWARE", "ATTEST_APP_NOT_REGISTERED"] {
+        for code in ["ATTEST_INTEGRITY_FAILED", "ATTEST_KEY_NOT_HARDWARE", "ATTEST_APP_NOT_REGISTERED", "ATTEST_KEY_REVOKED"] {
             XCTAssertNotNil(DeviceEnrolment.customerMessage(for: code), code)
         }
         for code in ["ATTEST_CHALLENGE_INVALID", "DEVICE_ATTEST_SERVICE_UNAVAILABLE", "DEVICE_ENROL_FAILED",
@@ -129,7 +134,7 @@ final class DeviceEnrolmentTests: XCTestCase {
     }
 
     func testFinalAttestCodesAreReportedWithoutRetry() async {
-        for code in ["ATTEST_APP_NOT_REGISTERED", "ATTEST_INTEGRITY_FAILED", "ATTEST_KEY_NOT_HARDWARE"] {
+        for code in ["ATTEST_APP_NOT_REGISTERED", "ATTEST_INTEGRITY_FAILED", "ATTEST_KEY_NOT_HARDWARE", "ATTEST_KEY_REVOKED"] {
             let server = FakeEnrolmentServer()
             server.enrolAnswers = [["code": code, "message": "refused"]]
             let result = await enrolment(FakeAppAttestService(), server).run()
