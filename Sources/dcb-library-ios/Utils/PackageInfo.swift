@@ -4,5 +4,5 @@
 //
 
 struct PackageInfo {
-    static let version = "1.1.0"
+    static let version = "2.0.0"
 }
