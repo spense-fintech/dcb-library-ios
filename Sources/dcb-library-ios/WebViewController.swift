@@ -241,8 +241,9 @@ extension WebViewController {
         }
     }
     
-    // For iOS 14 and below
-    public func webView(_ webView: WKWebView, didReceiveAuthenticationChallenge challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+    // Certificate pinning on every version; camera and microphone below iOS 15.
+    // The Swift name has to be exactly this one, or WebKit never calls it.
+    public func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         // Certificate pinning for the configured host, when it is on.
         if let (disposition, credential) = CertificatePinning.shared.disposition(for: challenge) {
             completionHandler(disposition, credential)
@@ -253,18 +254,21 @@ extension WebViewController {
             return
         }
         
-        // Handle permissions for older iOS versions
-        if let host = webView.url?.host {
-            if host.contains("idfy")
-            // ||host.contains(".")
-            {
-                // Handle media permission for older iOS versions
-                handleMediaPermissionForOlderVersions { _ in
-                    completionHandler(.performDefaultHandling, nil)
-                }
-            } else {
-                completionHandler(.performDefaultHandling, nil)
-            }
+        handleLegacyChallenge(host: webView.url?.host, completionHandler: completionHandler)
+    }
+
+    /// Below iOS 15 there is no media-permission delegate call, so the camera and
+    /// microphone are asked for here. Calls `completionHandler` exactly once, also
+    /// when the WebView has no host yet.
+    func handleLegacyChallenge(host: String?, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        guard let host = host, host.contains("idfy")
+        // ||host.contains(".")
+        else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        handleMediaPermissionForOlderVersions { _ in
+            completionHandler(.performDefaultHandling, nil)
         }
     }
     
