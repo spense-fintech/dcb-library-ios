@@ -22,6 +22,8 @@ struct ServiceNames {
     static var TIME: String { "\(HOST_URL)\(GLOBAL_SLUG)/time" }
     static var DEVICE_BIND: String { "\(HOST_URL)\(DEVICE_SLUG)/bind" }
     static var DEVICE_SESSION: String { "\(HOST_URL)\(DEVICE_SLUG)/session" }
+    /// The signed-in partner's feature switches.
+    static var FRONTEND_CONFIG: String { "\(HOST_URL)/config" }
     static var NETWORK_KEYS: String { "\(HOST_URL)/network/keys" }
     static var USER_SESSION: String { "\(HOST_URL)\(USER_SLUG)/session" }
     /// The API base (`/api` or `/api/payless`) that the device enrolment paths are appended to.

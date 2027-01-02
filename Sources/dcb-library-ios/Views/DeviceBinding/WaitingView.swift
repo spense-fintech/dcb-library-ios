@@ -49,7 +49,9 @@ struct WaitingView: View {
                         .font(.system(size: 20, weight: .semibold))
                         .padding(.top, 28)
                         .padding(.leading, 16)
-                    Text("You will confirm with Face ID, Touch ID or your phone passcode. On click of continue, ensure the below mentioned points")
+                    Text(viewModel.usesMPIN
+                         ? "You will setup an MPIN for this application. On click of continue, ensure the below mentioned points"
+                         : "You will confirm with Face ID, Touch ID or your phone passcode. On click of continue, ensure the below mentioned points")
                         .font(.system(size: 12))
                         .padding(.top, 1)
                         .padding(.leading, 16)

@@ -2,10 +2,10 @@
 //  DeviceOwnerAuth.swift
 //  dcb-library-ios
 //
-//  The unlock step of device binding (spec 3.6). It replaces the SDK's old MPIN: the
-//  phone itself checks its owner, by Face ID, Touch ID or the phone passcode. The SDK
-//  never sees, stores or sends a PIN, and the lock-out after wrong attempts is the
-//  phone's own.
+//  The unlock step of device binding (spec 3.6): the phone itself checks its owner, by
+//  Face ID, Touch ID or the phone passcode. The SDK sees, stores and sends no PIN here,
+//  and the lock-out after wrong attempts is the phone's own. A partner can have the
+//  older 4-digit MPIN instead; CBP switches that on (`PartnerLibrary.mpinSwitch`).
 //
 
 import Foundation
