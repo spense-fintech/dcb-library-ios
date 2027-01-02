@@ -158,6 +158,7 @@ try await library.open(on: viewController, token: token, module: module, callbac
   | `ATTEST_APP_NOT_REGISTERED` | The app's team id and bundle id are not registered with us for your tenant |
   | `ATTEST_INTEGRITY_FAILED` | Apple's attestation did not verify (re-signed app, tampered device) |
   | `ATTEST_KEY_NOT_HARDWARE` | The key is not hardware-backed |
+  | `ATTEST_KEY_REVOKED` | We have revoked this key |
 
   Reasons that start with `DEVICE_` come from the phone itself:
 
@@ -174,7 +175,7 @@ try await library.open(on: viewController, token: token, module: module, callbac
 
 - `deviceEnrolmentMessage()` returns the text the library shows the customer when the server
   refused the phone or the app for good (`ATTEST_INTEGRITY_FAILED`,
-  `ATTEST_KEY_NOT_HARDWARE`, `ATTEST_APP_NOT_REGISTERED`), or `nil`.
+  `ATTEST_KEY_NOT_HARDWARE`, `ATTEST_APP_NOT_REGISTERED`, `ATTEST_KEY_REVOKED`), or `nil`.
 - **After such a refusal `open` does not open the journey.** The library shows the
   customer that text on its own screen and your callback receives
   `.redirect(status:)` with the `ATTEST_*` code. Every other enrolment failure stays
@@ -212,9 +213,9 @@ is the phone's own.
 The 4-digit MPIN of earlier versions is still in the library, **switched off**. The switch
 is a setting on our server, per partner; nothing in your app changes. Ask us if you want
 it. With it on, the customer sets an MPIN at the end of device binding and enters it at
-each visit, in place of the phone's check. The MPIN is kept and checked on the phone.
-A stored MPIN stays on the phone while the
-switch is off.
+each visit, in place of the phone's check. The MPIN is checked on the phone, which keeps
+only a salted hash of it, in the keychain, on that phone alone. An MPIN stored by an
+earlier version is moved there when the library starts, and stays while the switch is off.
 
 - The journey opens only after the check is passed. If the check is refused, the library
   shows the customer why (for example "Set a passcode on this phone in Settings, then

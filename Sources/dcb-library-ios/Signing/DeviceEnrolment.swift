@@ -26,6 +26,7 @@ struct DeviceEnrolment {
     static let attestAppNotRegistered = "ATTEST_APP_NOT_REGISTERED"
     static let attestIntegrityFailed = "ATTEST_INTEGRITY_FAILED"
     static let attestKeyNotHardware = "ATTEST_KEY_NOT_HARDWARE"
+    static let attestKeyRevoked = "ATTEST_KEY_REVOKED"
 
     // Local reasons, reported the same way. Names match the Android SDK where the
     // situation is the same.
@@ -141,6 +142,8 @@ struct DeviceEnrolment {
         switch code {
         case attestIntegrityFailed, attestKeyNotHardware:
             return "This phone or app did not pass the bank's security check, so banking is not available on it. Use a phone that has not been modified and the app from the App Store."
+        case attestKeyRevoked:
+            return "This phone can no longer be used for this service. Please contact your bank for help."
         case attestAppNotRegistered:
             return "Banking is not available in this version of the app. Please update the app and try again."
         default:
