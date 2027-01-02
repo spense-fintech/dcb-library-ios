@@ -22,6 +22,16 @@ public class PartnerLibrary {
         self.parentNavigationController = navController
     }
     private var deeplinkScreenMap: [String: String] = [:]
+
+    // What `open` reaches outside this class. Tests replace these: they have no bank
+    // to call and no screen to show.
+    var signing = DeviceSigning.shared
+    var send: (_ url: URL, _ method: String, _ body: [String: Any]?) async throws -> [String: Any] = { url, method, body in
+        try await NetworkManager.shared.makeRequest(url: url, method: method, jsonPayload: body)
+    }
+    var makeScreens: @MainActor (UIViewController, PartnerLibrary) -> OpenScreens = { viewController, library in
+        ViewTransitionCoordinator(viewController: viewController, library: library)
+    }
     
     init(hostName: String, deviceBindingEnabled: Bool, whitelistedUrls: Array<String>, navigationBarDisabled: Bool, requestSigningEnabled: Bool = false,
          certificatePins: [String] = [], certificatePinningMode: CertificatePinningMode = .off
@@ -68,27 +78,28 @@ public class PartnerLibrary {
     /// - Parameter module: the module you will pass to `open`. It decides whether the
     ///   enrolment calls go to `/api` or `/api/payless`.
     public func prepareDevice(module: String? = nil) async -> String? {
-        if DeviceSigning.shared.isEnabled, let module = module {
+        if signing.isEnabled, let module = module {
             EnvManager.apiPath = Self.resolveApiPath(for: module)
         }
-        return await DeviceSigning.shared.prepareDevice(
+        let send = self.send
+        return await signing.prepareDevice(
             appId: { AppIdentity.appId() },
             sdkVersion: PackageInfo.version
         ) { path, body in
             guard let url = URL(string: ServiceNames.API_BASE + path) else { throw URLError(.badURL) }
-            return try await NetworkManager.shared.makeRequest(url: url, method: "POST", jsonPayload: body)
+            return try await send(url, "POST", body)
         }
     }
 
     /// The enrolled device key id, without any network call, or `nil` if there is none.
     public func deviceKeyId() -> String? {
-        DeviceSigning.shared.deviceKeyId()
+        signing.deviceKeyId()
     }
 
     /// Why the last `prepareDevice` returned `nil`, for your logs: one of the server's
     /// `ATTEST_*` codes or a `DEVICE_*` code from the phone. `nil` if it has not failed.
     public func deviceEnrolmentError() -> String? {
-        DeviceSigning.shared.deviceEnrolmentError()
+        signing.deviceEnrolmentError()
     }
 
     /// The text the library shows the customer when the last `prepareDevice` was
@@ -97,7 +108,7 @@ public class PartnerLibrary {
     /// such a refusal it shows this text and does not open the journey. `nil` when it has not failed, or failed for a passing reason
     /// such as the network.
     public func deviceEnrolmentMessage() -> String? {
-        DeviceSigning.shared.deviceEnrolmentError().flatMap(DeviceEnrolment.customerMessage(for:))
+        signing.deviceEnrolmentError().flatMap(DeviceEnrolment.customerMessage(for:))
     }
 
     /// Earlier versions kept a 4-digit MPIN, its age and its lock-out time in
@@ -139,7 +150,7 @@ public class PartnerLibrary {
     }
     
     private func login(token: String) async throws -> [String: Any] {
-        return try await NetworkManager.shared.makeRequest(url: URL(string: ServiceNames.LOGIN)!, method: "POST", jsonPayload: ["token": token])
+        return try await send(URL(string: ServiceNames.LOGIN)!, "POST", ["token": token])
     }
     
     /// Removes the WebView data of the bank host only. The host app's other web data
@@ -290,30 +301,33 @@ public class PartnerLibrary {
         //                    viewTransitionCoordinator.startProcess(module: module, completion: callback)
         //                }
         //            } else {
-        // With request signing on, a phone that is not enrolled yet is enrolled here,
-        // before the login token is used, so the refusal below does not depend on the
-        // partner app having called prepareDevice. Any failure other than a final
-        // refusal is soft.
-        if DeviceSigning.shared.isEnabled {
-            _ = await prepareDevice(module: module)
+        // Before any call for this customer: the previous customer's session must not
+        // travel on the enrolment or login calls.
+        PartnerLibrary.clearBankSessionCookies()
+
+        // Enrolment can take several seconds, so the loader is up before the first call.
+        let screens = await makeScreens(viewController, self)
+        await screens.showLoader()
+
+        let refusal: (code: String, message: String)?
+        do {
+            refusal = try await enrolThenLogin(token: token, module: module)
+        } catch {
+            await screens.hideLoader()
+            throw error
         }
+
         // The server refused to enrol this phone or app for good: say so and stop.
-        if let refusal = DeviceSigning.shared.enrolmentRefusal() {
-            await MainActor.run {
-                self.presentEnrolmentRefusal(on: viewController, code: refusal.code, message: refusal.message) { outcome in
-                    if case .denied(let status) = outcome { callback(.redirect(status: status)) }
-                }
+        if let refusal = refusal {
+            await screens.hideLoader()
+            await screens.showRefusal(code: refusal.code, message: refusal.message) { outcome in
+                if case .denied(let status) = outcome { callback(.redirect(status: status)) }
             }
             return
         }
 
-        PartnerLibrary.clearBankSessionCookies()
-        _ = try await login(token: token)
-        DispatchQueue.main.async {
-            // Pass the original view controller directly
-            let viewTransitionCoordinator = ViewTransitionCoordinator(viewController: viewController)
-            viewTransitionCoordinator.startProcess(module: module, completion: callback)
-        }
+        // The journey takes the loader over and removes it after the device check.
+        await screens.startJourney(module: module, completion: callback)
         //            }
         //        } else {
         //            _ = try await login(token: token)
@@ -325,6 +339,23 @@ public class PartnerLibrary {
         //        }
     }
     
+    /// Enrols if needed, then logs in. Returns the refusal, with the login token
+    /// unused, when the server will not enrol this phone or app.
+    private func enrolThenLogin(token: String, module: String) async throws -> (code: String, message: String)? {
+        // With request signing on, a phone that is not enrolled yet is enrolled here,
+        // before the login token is used, so the refusal does not depend on the partner
+        // app having called prepareDevice. Any failure other than a final refusal is
+        // soft.
+        if signing.isEnabled {
+            _ = await prepareDevice(module: module)
+        }
+        if let refusal = signing.enrolmentRefusal() {
+            return refusal
+        }
+        _ = try await login(token: token)
+        return nil
+    }
+
     private func findTopMostViewController() -> UIViewController {
         guard let window = UIApplication.shared.connectedScenes
             .filter({ $0.activationState == .foregroundActive })
@@ -487,25 +518,43 @@ public class PartnerLibrary {
     }
 }
 
+/// The screens `open` puts up.
 @available(iOS 13.0, *)
-class ViewTransitionCoordinator {
+@MainActor
+protocol OpenScreens: AnyObject {
+    func showLoader() async
+    /// Returns once the loader is gone.
+    func hideLoader() async
+    func showRefusal(code: String, message: String, completion: @escaping (DeviceBindingOutcome) -> Void)
+    /// Runs the device check, then opens the journey. Takes over a loader already up.
+    func startJourney(module: String, completion: @escaping (WebViewCallback) -> Void)
+}
+
+@available(iOS 13.0, *)
+@MainActor
+class ViewTransitionCoordinator: OpenScreens {
     public var viewController: UIViewController
     public var loaderViewController: LoaderViewController?
-    private let library = PartnerLibrarySingleton.shared.instance
+    private let library: PartnerLibrary
     
-    init(viewController: UIViewController) {
+    init(viewController: UIViewController, library: PartnerLibrary) {
         self.viewController = viewController
+        self.library = library
+    }
+
+    func showRefusal(code: String, message: String, completion: @escaping (DeviceBindingOutcome) -> Void) {
+        library.presentEnrolmentRefusal(on: viewController, code: code, message: message, completion: completion)
     }
     
-    func startProcess(module: String, completion: @escaping (WebViewCallback) -> Void) {
-        presentLoaderView()
-
+    func startJourney(module: String, completion: @escaping (WebViewCallback) -> Void) {
         Task { @MainActor in
+            await self.showLoader()
+
             // The bank journey opens only after the device check has been passed
             // (where device binding applies).
             let outcome = await self.bindDevice(module: module)
 
-            self.dismissLoaderView()
+            await self.hideLoader()
 
             switch outcome {
             case .proceed:
@@ -516,20 +565,50 @@ class ViewTransitionCoordinator {
                 completion(.redirect(status: status))
             }
         }
-
     }
 
-    private func presentLoaderView() {
-        loaderViewController = LoaderViewController()
-        loaderViewController?.modalPresentationStyle = .overFullScreen
-        viewController.present(loaderViewController!, animated: false)
-    }
-    
-    private func dismissLoaderView() {
-        DispatchQueue.main.async {
-            self.loaderViewController?.dismiss(animated: false) {
-                self.loaderViewController = nil
+    /// Does nothing if the loader is already up.
+    func showLoader() async {
+        // A screen that is not in a window cannot present.
+        guard loaderViewController == nil, viewController.view.window != nil else { return }
+        var presenter = viewController
+        while let top = presenter.presentedViewController, !top.isBeingDismissed { presenter = top }
+
+        let loader = LoaderViewController()
+        loader.modalPresentationStyle = .overFullScreen
+        await waitForTransition { done in
+            presenter.present(loader, animated: false, completion: done)
+            // UIKit drops a presentation it cannot make, and never calls back.
+            if loader.presentingViewController == nil {
+                done()
+            } else {
+                self.loaderViewController = loader
             }
+        }
+    }
+
+    func hideLoader() async {
+        guard let loader = loaderViewController else { return }
+        loaderViewController = nil
+        // Dismissing from the presenter removes the loader even if something else has
+        // since been presented over it.
+        guard let presenter = loader.presentingViewController, !loader.isBeingDismissed else { return }
+        await waitForTransition { done in
+            presenter.dismiss(animated: false, completion: done)
+        }
+    }
+
+    /// Waits for UIKit to report a presentation or dismissal, but never for more than
+    /// a second: a callback that does not come must not hold the customer's login up.
+    private func waitForTransition(_ start: (_ done: @escaping () -> Void) -> Void) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            var waiting: CheckedContinuation<Void, Never>? = continuation
+            let done = {
+                waiting?.resume()
+                waiting = nil
+            }
+            start(done)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: done)
         }
     }
     
