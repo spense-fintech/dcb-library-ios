@@ -241,7 +241,7 @@ earlier version is moved there when the library starts, and stays while the swit
   | `DEVICE_AUTH_UNAVAILABLE` | The phone has no passcode, or Face ID cannot be used (see below) |
   | `DEVICE_SESSION_FAILED` | The check passed but our server did not accept the device |
   | `DEVICE_BINDING_CANCELLED` | The customer left the device verification screens |
-  | `DEVICE_BINDING_CHECK_FAILED` | The library could not find out whether binding applies (for example no network) and the customer chose not to try again |
+  | `DEVICE_BINDING_CHECK_FAILED` | The library could not find out whether binding applies (for example no network, or our server did not say) and the customer chose not to try again |
 
 **Your `Info.plist` must contain `NSFaceIDUsageDescription`** if you use device binding.
 iOS ends an app that uses Face ID without it, so on a Face ID phone the library reports
