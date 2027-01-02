@@ -212,8 +212,8 @@ is the phone's own.
 The 4-digit MPIN of earlier versions is still in the library, **switched off**. The switch
 is a setting on our server, per partner; nothing in your app changes. Ask us if you want
 it. With it on, the customer sets an MPIN at the end of device binding and enters it at
-each visit, in place of the phone's check. The MPIN is kept and checked on the phone, in
-the app's preferences, not in the keychain. A stored MPIN stays on the phone while the
+each visit, in place of the phone's check. The MPIN is kept and checked on the phone.
+A stored MPIN stays on the phone while the
 switch is off.
 
 - The journey opens only after the check is passed. If the check is refused, the library
