@@ -43,10 +43,10 @@ final class AppAttestAttestationTests: XCTestCase {
 
 final class DeviceEnrolmentTests: XCTestCase {
 
-    private func enrolment(_ service: FakeAppAttestService, _ server: FakeEnrolmentServer) -> DeviceEnrolment {
+    private func enrolment(_ service: FakeAppAttestService, _ server: FakeEnrolmentServer, phoneId: String? = nil) -> DeviceEnrolment {
         DeviceEnrolment(service: service, transport: server.transport, origin: "https://bank.example",
                         appId: "TEAM123456.com.example.app", sdkVersion: "9.9.9",
-                        attestRetryDelays: [1, 2], sleep: { _ in })
+                        attestRetryDelays: [1, 2], sleep: { _ in }, phoneId: phoneId)
     }
 
     func testAppleServiceUnavailableIsRetriedWithTheSameKey() async {
@@ -94,6 +94,39 @@ final class DeviceEnrolmentTests: XCTestCase {
                      "DEVICE_SIGNING_DISABLED", "DEVICE_APP_ATTEST_UNSUPPORTED", "SOMETHING_ELSE"] {
             XCTAssertNil(DeviceEnrolment.customerMessage(for: code), code)
         }
+    }
+
+    func testThePhoneIdIsSentWhenThereIsOne() async {
+        let server = FakeEnrolmentServer()
+        _ = await enrolment(FakeAppAttestService(), server, phoneId: "phone-1").run()
+        XCTAssertEqual(server.enrolBodies.first?["device_uuid"] as? String, "phone-1")
+    }
+
+    func testThePhoneIdIsMadeOnceAndNotReplacedAfterAKeychainError() {
+        var stored: Data?
+        var error: OSStatus?
+        var phone = PhoneId()
+        phone.copy = { _, found in
+            if let error = error { return error }
+            guard let data = stored else { return errSecItemNotFound }
+            found?.pointee = data as CFData
+            return errSecSuccess
+        }
+        phone.add = { attributes, _ in
+            if let error = error { return error }
+            let values = attributes as NSDictionary
+            XCTAssertEqual(values[kSecAttrAccessible as String] as? String,
+                           kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String)
+            stored = values[kSecValueData as String] as? Data
+            return errSecSuccess
+        }
+        let id = phone.read()
+        XCTAssertNotNil(id)
+        XCTAssertEqual(phone.read(), id)
+        error = errSecInteractionNotAllowed
+        XCTAssertNil(phone.read())
+        error = nil
+        XCTAssertEqual(phone.read(), id)
     }
 
     func testEnrolsWithTheSpecPayload() async throws {

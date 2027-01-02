@@ -110,7 +110,10 @@ for your tenant on the environment you are using.
 2. **Enrolment.** The first time, the library asks our server for a challenge, has Apple
    attest the key against it, and sends the attestation to our server. Our server checks
    with Apple's certificate chain that the key is in real hardware and that the app is
-   your genuine app before it accepts the key.
+   your genuine app before it accepts the key. The library also sends an id for the phone,
+   a random value kept in the Keychain, so that the bank can block a lost or stolen phone.
+   It survives a reinstall and is not copied to another phone. Name it in your privacy
+   notice and in the App Store privacy details.
 3. **Signed requests.** Once a key is enrolled, the library adds four headers to each of
    its own calls to the bank host: `x-sp-key`, `x-sp-ts`, `x-sp-nonce` and `x-sp-sig`.
    The bank's pages inside the library's WebView get their calls signed the same way.
@@ -211,7 +214,8 @@ try await library.open(on: viewController, token: token, module: module, callbac
 
 - iOS 14 or later, on a real iPhone or iPad. App Attest does not work in the Simulator;
   there `prepareDevice` returns `nil` and the library works unsigned.
-- A reinstall or a new phone creates a new key and enrols again.
+- A reinstall or a new phone creates a new key and enrols again, unless the bank has
+  blocked the phone.
 - If our server stops accepting a device key, the library forgets it and the next `open`
   enrols a new one.
 - Apple's servers must be reachable at enrolment.

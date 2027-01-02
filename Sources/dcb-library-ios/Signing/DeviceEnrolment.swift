@@ -52,6 +52,8 @@ struct DeviceEnrolment {
     var attestRetryDelays: [UInt64] = [1_000_000_000, 3_000_000_000]
     var sleep: (UInt64) async -> Void = { try? await Task.sleep(nanoseconds: $0) }
     var jailbreakSignals: [String]? = JailbreakCheck.report
+    /// Lets the bank keep a phone it has blocked from enrolling with a new key.
+    var phoneId: String? = PhoneId().read()
 
     /// Returns the enrolled key, or the reason there is none. Never throws.
     func run() async -> Result<DeviceKeyRecord, Failure> {
@@ -126,6 +128,7 @@ struct DeviceEnrolment {
             "sdk_version": sdkVersion,
         ]
         body[JailbreakCheck.field] = jailbreakSignals
+        body["device_uuid"] = phoneId
         guard let answer = try? await transport(DeviceEnrolment.enrolPath, body) else {
             return fail(DeviceEnrolment.errorEnrolFailed)
         }
