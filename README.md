@@ -44,6 +44,17 @@ try await library.open(on: viewController, token: token, module: "/banking/{bank
 
 `library.isLoggedIn()` returns `true` when the customer still has a session.
 
+### What the WebView loads
+
+- Pages of your configured host always load inside the library.
+- `whitelistedUrls` is a list of **host names** (for example `api.razorpay.com`). An
+  `https` page on a listed host, or on a subdomain of it, also loads inside the library.
+  A full address in the list is reduced to its host.
+- Everything else is handed to the system (Safari, the dialler, other apps).
+- Camera and microphone are available only to your configured host and listed hosts.
+- Earlier versions matched an entry anywhere in the address. If you listed a fragment
+  that is not a host name (for example a word or a path), replace it with the host.
+
 ## Device binding and request signing (optional, off by default)
 
 This ties a session to the phone it was opened on and protects each sensitive call

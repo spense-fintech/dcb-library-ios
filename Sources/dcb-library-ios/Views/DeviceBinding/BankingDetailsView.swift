@@ -143,7 +143,7 @@ struct BankingDetailsView: View {
                 navigateToDeviceBinding = true
             }
         } catch {
-            print(error)
+            sdkLog("\(error)")
         }
     }
 }
@@ -151,6 +151,6 @@ struct BankingDetailsView: View {
 @available(iOS 16.0, *)
 #Preview {
     BankingDetailsView(bank: "spense", partner: "spense", onSuccess: {
-        print("onSuccess")
+        sdkLog("onSuccess")
     })
 }

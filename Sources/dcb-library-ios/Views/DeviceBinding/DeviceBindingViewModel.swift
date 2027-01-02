@@ -76,7 +76,7 @@ class DeviceBindingViewModel: ObservableObject {
                 await handleFailure()
             }
         } catch {
-            print(error)
+            sdkLog("\(error)")
             await handleFailure()
         }
     }
@@ -94,7 +94,7 @@ class DeviceBindingViewModel: ObservableObject {
             let response = try await NetworkManager.shared.makeRequest(url: URL(string: ServiceNames.DEVICE_BIND.dynamicParams(with: ["partner": partner]))!, method: "DELETE", jsonPayload: parameters)
             isLoading = false
         } catch {
-            print(error)
+            sdkLog("\(error)")
             isLoading = false
         }
     }

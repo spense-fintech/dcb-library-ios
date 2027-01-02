@@ -22,7 +22,7 @@ public class PartnerLibrarySingleton {
                         //   , deeplinkScreenMap: [String: String] = [:]
     ) {
         guard library == nil else {
-            debugPrint("Error: Library is already initialized. Call reset() to reinitialize.")
+            sdkLog("Error: Library is already initialized. Call reset() to reinitialize.")
             return
         }
         library = PartnerLibrary(hostName: hostName, deviceBindingEnabled: deviceBindingEnabled, whitelistedUrls: whitelistedUrls, navigationBarDisabled: navigationBarDisabled, requestSigningEnabled: requestSigningEnabled
